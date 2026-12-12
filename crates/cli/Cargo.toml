@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 axcrypt-core = { path = "../core" }
+axcrypt-i18n = { path = "../i18n" }
 clap = { version = "4.5", features = ["derive"] }
 rpassword = "7.3"
 anyhow = "1"

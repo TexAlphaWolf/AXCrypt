@@ -1,10 +1,14 @@
-//! GUI di AXCrypt (egui/eframe). Riusa interamente `axcrypt_core`.
+//! AXCrypt GUI (egui/eframe), built entirely on `axcrypt_core`.
 //!
-//! Tema scuro (nero/grigi) con accenti arancioni, card con ombra, generatore di
-//! password integrato e misuratore di robustezza. Le operazioni lunghe girano
-//! su un thread in background; l'interfaccia resta reattiva.
+//! Dark theme (black/greys) with orange accents, cards with a shadow, a
+//! built-in password generator and a strength meter. Long operations run on
+//! a background thread so the interface stays responsive. Text comes from
+//! `axcrypt_i18n`; the language follows the system unless it is set in the
+//! Settings tab.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod settings;
 
 use std::fs;
 use std::path::PathBuf;
@@ -12,8 +16,11 @@ use std::sync::mpsc::{channel, Receiver};
 use std::thread;
 
 use axcrypt_core as ax;
+use axcrypt_i18n::{self as i18n, t, tf, Lang, Msg};
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 use walkdir::WalkDir;
+
+use settings::{LangPref, Settings};
 
 // ---- palette ----
 const BG: Color32 = Color32::from_rgb(14, 14, 15);
@@ -35,6 +42,8 @@ const LABEL_W: f32 = 150.0;
 const FIELD_W: f32 = 320.0;
 
 fn main() -> eframe::Result<()> {
+    let settings = Settings::load();
+    i18n::set_lang(settings.lang.resolve());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([820.0, 640.0])
@@ -46,7 +55,7 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             apply_theme(&cc.egui_ctx);
-            Ok(Box::<App>::default())
+            Ok(Box::new(App::new(settings)))
         }),
     )
 }
@@ -120,13 +129,14 @@ enum Tab {
     Unpack,
     Keys,
     Recovery,
+    Settings,
 }
 
 enum TaskMsg {
     Done(Result<String, String>),
 }
 
-/// Stato del generatore di password (isolato per evitare conflitti di borrow).
+/// Password generator state (kept separate to avoid borrow conflicts).
 struct GenState {
     open: bool,
     len: usize,
@@ -200,10 +210,12 @@ struct App {
     status: String,
     status_ok: bool,
     rx: Option<Receiver<TaskMsg>>,
+
+    settings: Settings,
 }
 
-impl Default for App {
-    fn default() -> Self {
+impl App {
+    fn new(settings: Settings) -> Self {
         App {
             tab: Tab::Pack,
             pack_input: String::new(),
@@ -243,20 +255,21 @@ impl Default for App {
             rp_rec: String::new(),
             rp_out: String::new(),
             busy: false,
-            status: "Pronto.".into(),
+            status: t(Msg::StatusReady).into(),
             status_ok: true,
             rx: None,
+            settings,
         }
     }
 }
 
-// ---- helper core ----
+// ---- core helpers ----
 
 fn load_secret(keyfile: &str, pw: &str) -> Result<ax::Secret, String> {
     let kf = if keyfile.trim().is_empty() {
         None
     } else {
-        Some(fs::read(keyfile).map_err(|e| format!("keyfile: {e}"))?)
+        Some(fs::read(keyfile).map_err(|e| tf(Msg::ErrKeyfile, &[&e]))?)
     };
     Ok(ax::Secret::new(pw.as_bytes().to_vec(), kf))
 }
@@ -267,7 +280,7 @@ fn load_trust(path: &str) -> Result<Option<[u8; 32]>, String> {
     } else {
         ax::identity::load_public(path)
             .map(Some)
-            .map_err(|e| e.to_string())
+            .map_err(|e| i18n::error_text(&e))
     }
 }
 
@@ -282,7 +295,7 @@ fn collect_files(input: &str) -> Result<Vec<ax::InputFile>, String> {
         }]);
     }
     if !base.is_dir() {
-        return Err("cartella o file di input non valido".into());
+        return Err(t(Msg::InvalidInput).into());
     }
     let mut out = Vec::new();
     for e in WalkDir::new(&base).into_iter().filter_map(|e| e.ok()) {
@@ -296,7 +309,7 @@ fn collect_files(input: &str) -> Result<Vec<ax::InputFile>, String> {
         }
     }
     if out.is_empty() {
-        return Err("nessun file da archiviare".into());
+        return Err(t(Msg::NoFiles).into());
     }
     Ok(out)
 }
@@ -309,7 +322,7 @@ impl App {
         let (tx, rx) = channel();
         self.rx = Some(rx);
         self.busy = true;
-        self.status = "In corso…".into();
+        self.status = t(Msg::StatusWorking).into();
         thread::spawn(move || {
             let _ = tx.send(TaskMsg::Done(f()));
         });
@@ -324,7 +337,7 @@ impl App {
                         self.status_ok = true;
                     }
                     Err(e) => {
-                        self.status = format!("Errore: {e}");
+                        self.status = tf(Msg::ErrorPrefix, &[&e]);
                         self.status_ok = false;
                     }
                 }
@@ -335,14 +348,14 @@ impl App {
     }
 }
 
-// ---- widget helper ----
+// ---- widget helpers ----
 
 #[derive(Clone, Copy)]
 enum Pick {
     File,
     Folder,
     Save,
-    /// File singolo oppure cartella intera (due pulsanti).
+    /// A single file or a whole folder (two buttons).
     Input,
 }
 
@@ -356,7 +369,7 @@ fn label(ui: &mut egui::Ui, text: &str) {
 fn path_row(ui: &mut egui::Ui, text: &str, value: &mut String, pick: Pick) {
     ui.horizontal(|ui| {
         label(ui, text);
-        // Con due pulsanti il campo si accorcia, così la riga resta larga uguale.
+        // With two buttons the field is shorter, so the row keeps its width.
         let width = if matches!(pick, Pick::Input) {
             FIELD_W - 64.0
         } else {
@@ -366,16 +379,16 @@ fn path_row(ui: &mut egui::Ui, text: &str, value: &mut String, pick: Pick) {
         let chosen = match pick {
             Pick::Input => {
                 let mut c = None;
-                if ui.button("File").clicked() {
+                if ui.button(t(Msg::BtnFile)).clicked() {
                     c = rfd::FileDialog::new().pick_file();
                 }
-                if ui.button("Cartella").clicked() {
+                if ui.button(t(Msg::BtnFolder)).clicked() {
                     c = rfd::FileDialog::new().pick_folder();
                 }
                 c
             }
             Pick::File | Pick::Folder | Pick::Save => {
-                if ui.button("Sfoglia").clicked() {
+                if ui.button(t(Msg::BtnBrowse)).clicked() {
                     match pick {
                         Pick::File => rfd::FileDialog::new().pick_file(),
                         Pick::Folder => rfd::FileDialog::new().pick_folder(),
@@ -403,7 +416,7 @@ fn pw_row(ui: &mut egui::Ui, text: &str, value: &mut String) {
     });
 }
 
-/// Campo password con pulsante mostra/nascondi.
+/// Password field with a show/hide button.
 fn pw_row_reveal(ui: &mut egui::Ui, text: &str, value: &mut String, reveal: &mut bool) {
     ui.horizontal(|ui| {
         label(ui, text);
@@ -413,7 +426,7 @@ fn pw_row_reveal(ui: &mut egui::Ui, text: &str, value: &mut String, reveal: &mut
                 .desired_width(FIELD_W),
         );
         if ui
-            .button(if *reveal { "Nascondi" } else { "Mostra" })
+            .button(t(if *reveal { Msg::BtnHide } else { Msg::BtnShow }))
             .clicked()
         {
             *reveal = !*reveal;
@@ -421,19 +434,19 @@ fn pw_row_reveal(ui: &mut egui::Ui, text: &str, value: &mut String, reveal: &mut
     });
 }
 
-/// Barra di robustezza sotto un campo password.
+/// Strength bar under a password field.
 fn strength_bar(ui: &mut egui::Ui, pw: &str) {
     let bits = ax::estimate_entropy(pw);
     let (lbl, color) = if bits < 1.0 {
         ("—", TEXT_DIM)
     } else if bits < 50.0 {
-        ("Debole", RED)
+        (t(Msg::StrengthWeak), RED)
     } else if bits < 80.0 {
-        ("Media", AMBER)
+        (t(Msg::StrengthFair), AMBER)
     } else if bits < 120.0 {
-        ("Forte", GREEN)
+        (t(Msg::StrengthStrong), GREEN)
     } else {
-        ("Eccellente", GREEN)
+        (t(Msg::StrengthExcellent), GREEN)
     };
     ui.horizontal(|ui| {
         ui.add_space(LABEL_W);
@@ -454,14 +467,15 @@ fn strength_bar(ui: &mut egui::Ui, pw: &str) {
     });
 }
 
-/// Generatore di password. Ritorna Some(pw) quando l'utente preme "Usa".
+/// Password generator. Returns `Some(pw)` when the user presses "Use".
 fn password_generator(ui: &mut egui::Ui, g: &mut GenState) -> Option<String> {
     let mut chosen = None;
     ui.horizontal(|ui| {
         ui.add_space(LABEL_W);
-        let resp = ui.button(egui::RichText::new("     Generatore password").color(ORANGE));
+        let resp =
+            ui.button(egui::RichText::new(format!("     {}", t(Msg::GenTitle))).color(ORANGE));
         {
-            // Freccia disegnata a mano: non dipende dai font
+            // Hand-drawn arrow: does not depend on the fonts
             let r = resp.rect;
             let c = egui::pos2(r.left() + 13.0, r.center().y);
             let s = 4.0;
@@ -502,7 +516,7 @@ fn password_generator(ui: &mut egui::Ui, g: &mut GenState) -> Option<String> {
                 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Lunghezza").color(TEXT_DIM));
+                        ui.label(egui::RichText::new(t(Msg::GenLength)).color(TEXT_DIM));
                         ui.add(egui::Slider::new(&mut g.len, 8..=64));
                     });
                     ui.horizontal(|ui| {
@@ -513,7 +527,7 @@ fn password_generator(ui: &mut egui::Ui, g: &mut GenState) -> Option<String> {
                     });
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Genera").clicked() {
+                        if ui.button(t(Msg::GenGenerate)).clicked() {
                             let opts = ax::PwOptions {
                                 length: g.len,
                                 lower: g.lower,
@@ -526,15 +540,15 @@ fn password_generator(ui: &mut egui::Ui, g: &mut GenState) -> Option<String> {
                         }
                         if !g.value.is_empty() {
                             if ui
-                                .button(if g.reveal { "Nascondi" } else { "Mostra" })
+                                .button(t(if g.reveal { Msg::BtnHide } else { Msg::BtnShow }))
                                 .clicked()
                             {
                                 g.reveal = !g.reveal;
                             }
-                            if ui.button("Copia").clicked() {
+                            if ui.button(t(Msg::GenCopy)).clicked() {
                                 ui.ctx().copy_text(g.value.clone());
                             }
-                            if ui.button("Usa").clicked() {
+                            if ui.button(t(Msg::GenUse)).clicked() {
                                 chosen = Some(g.value.clone());
                             }
                         }
@@ -550,7 +564,7 @@ fn password_generator(ui: &mut egui::Ui, g: &mut GenState) -> Option<String> {
                         let bits = ax::estimate_entropy(&g.value);
                         let color = if bits < 80.0 { AMBER } else { GREEN };
                         ui.label(
-                            egui::RichText::new(format!("robustezza: {:.0} bit", bits))
+                            egui::RichText::new(tf(Msg::GenStrength, &[&format!("{bits:.0}")]))
                                 .small()
                                 .color(color),
                         );
@@ -561,7 +575,7 @@ fn password_generator(ui: &mut egui::Ui, g: &mut GenState) -> Option<String> {
     chosen
 }
 
-/// Card con ombra, bordo arancione e titolo sottolineato.
+/// Card with a shadow, an orange border and an underlined title.
 fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::NONE
         .fill(CARD)
@@ -624,15 +638,16 @@ impl eframe::App for App {
                         .color(ORANGE),
                 );
                 ui.label(
-                    egui::RichText::new("archiviatore cifrato")
+                    egui::RichText::new(t(Msg::AppTagline))
                         .size(11.0)
                         .color(TEXT_DIM),
                 );
                 ui.add_space(20.0);
-                self.tab_button(ui, Tab::Pack, "Crea archivio");
-                self.tab_button(ui, Tab::Unpack, "Estrai");
-                self.tab_button(ui, Tab::Keys, "Chiavi");
-                self.tab_button(ui, Tab::Recovery, "Recupero");
+                self.tab_button(ui, Tab::Pack, t(Msg::TabPack));
+                self.tab_button(ui, Tab::Unpack, t(Msg::TabUnpack));
+                self.tab_button(ui, Tab::Keys, t(Msg::TabKeys));
+                self.tab_button(ui, Tab::Recovery, t(Msg::TabRecovery));
+                self.tab_button(ui, Tab::Settings, t(Msg::TabSettings));
             });
 
         egui::Panel::bottom("status")
@@ -670,6 +685,7 @@ impl eframe::App for App {
                         Tab::Unpack => self.ui_unpack(ui),
                         Tab::Keys => self.ui_keys(ui),
                         Tab::Recovery => self.ui_recovery(ui),
+                        Tab::Settings => self.ui_settings(ui),
                     });
                 });
             });
@@ -699,14 +715,24 @@ impl App {
     }
 
     fn ui_pack(&mut self, ui: &mut egui::Ui) {
-        card(ui, "Crea archivio", |ui| {
-            path_row(ui, "Cartella/file", &mut self.pack_input, Pick::Input);
-            path_row(ui, "Archivio (.axc)", &mut self.pack_output, Pick::Save);
-            path_row(ui, "Identità (.axid)", &mut self.pack_identity, Pick::File);
-            path_row(ui, "Keyfile (USB)", &mut self.pack_keyfile, Pick::File);
-            pw_row_reveal(ui, "Password", &mut self.pack_pw, &mut self.pack_reveal);
+        card(ui, t(Msg::CardPack), |ui| {
+            path_row(ui, t(Msg::FldInput), &mut self.pack_input, Pick::Input);
+            path_row(ui, t(Msg::FldArchive), &mut self.pack_output, Pick::Save);
+            path_row(ui, t(Msg::FldIdentity), &mut self.pack_identity, Pick::File);
+            path_row(
+                ui,
+                t(Msg::FldKeyfileUsb),
+                &mut self.pack_keyfile,
+                Pick::File,
+            );
+            pw_row_reveal(
+                ui,
+                t(Msg::FldPassword),
+                &mut self.pack_pw,
+                &mut self.pack_reveal,
+            );
             strength_bar(ui, &self.pack_pw);
-            pw_row(ui, "Conferma password", &mut self.pack_pw2);
+            pw_row(ui, t(Msg::FldConfirmPassword), &mut self.pack_pw2);
             if let Some(pw) = password_generator(ui, &mut self.gen) {
                 self.pack_pw = pw.clone();
                 self.pack_pw2 = pw;
@@ -714,18 +740,18 @@ impl App {
             }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                label(ui, "Compressione");
+                label(ui, t(Msg::FldCompression));
                 ui.add(egui::Slider::new(&mut self.pack_level, 1..=22).text("zstd"));
             });
             ui.horizontal(|ui| {
                 ui.add_space(LABEL_W);
-                ui.checkbox(&mut self.pack_make_rec, "Crea anche recovery record");
+                ui.checkbox(&mut self.pack_make_rec, t(Msg::ChkMakeRec));
                 if self.pack_make_rec {
                     ui.add(egui::Slider::new(&mut self.pack_redundancy, 1..=50).suffix("%"));
                 }
             });
             ui.add_space(8.0);
-            if action(ui, "Crea archivio") {
+            if action(ui, t(Msg::CardPack)) {
                 let (input, output, identity, keyfile, pw, pw2) = (
                     self.pack_input.clone(),
                     self.pack_output.clone(),
@@ -738,9 +764,10 @@ impl App {
                     (self.pack_level, self.pack_make_rec, self.pack_redundancy);
                 self.run_task(move || {
                     if pw != pw2 {
-                        return Err("le password non coincidono".into());
+                        return Err(t(Msg::PasswordsMismatch).into());
                     }
-                    let sk = ax::identity::load_identity(&identity).map_err(|e| e.to_string())?;
+                    let sk =
+                        ax::identity::load_identity(&identity).map_err(|e| i18n::error_text(&e))?;
                     let secret = load_secret(&keyfile, &pw)?;
                     let files = collect_files(&input)?;
                     let outp = PathBuf::from(&output);
@@ -752,21 +779,21 @@ impl App {
                         level,
                         &ax::ArgonParams::strong(),
                     )
-                    .map_err(|e| e.to_string())?;
-                    let mut msg = format!(
-                        "Archivio creato: {} file, {} blocchi, {} → {} byte.",
-                        files.len(),
-                        stats.chunk_count,
-                        stats.orig_size,
-                        stats.archive_size
+                    .map_err(|e| i18n::error_text(&e))?;
+                    let mut msg = tf(
+                        Msg::MsgArchiveCreated,
+                        &[
+                            &files.len(),
+                            &stats.chunk_count,
+                            &stats.orig_size,
+                            &stats.archive_size,
+                        ],
                     );
                     if make_rec {
                         let rec = PathBuf::from(format!("{output}.rec"));
-                        let rs = ax::protect(&outp, &rec, redundancy).map_err(|e| e.to_string())?;
-                        msg.push_str(&format!(
-                            " Recovery: {} blocchi di parità.",
-                            rs.parity_count
-                        ));
+                        let rs = ax::protect(&outp, &rec, redundancy)
+                            .map_err(|e| i18n::error_text(&e))?;
+                        msg.push_str(&tf(Msg::MsgRecoveryParity, &[&rs.parity_count]));
                     }
                     Ok(msg)
                 });
@@ -775,14 +802,19 @@ impl App {
     }
 
     fn ui_unpack(&mut self, ui: &mut egui::Ui) {
-        card(ui, "Estrai archivio", |ui| {
-            path_row(ui, "Archivio (.axc)", &mut self.un_archive, Pick::File);
-            path_row(ui, "Destinazione", &mut self.un_outdir, Pick::Folder);
-            path_row(ui, "Keyfile (USB)", &mut self.un_keyfile, Pick::File);
-            path_row(ui, "Chiave fidata (.pub)", &mut self.un_trust, Pick::File);
-            pw_row(ui, "Password", &mut self.un_pw);
+        card(ui, t(Msg::CardUnpack), |ui| {
+            path_row(ui, t(Msg::FldArchive), &mut self.un_archive, Pick::File);
+            path_row(
+                ui,
+                t(Msg::FldDestination),
+                &mut self.un_outdir,
+                Pick::Folder,
+            );
+            path_row(ui, t(Msg::FldKeyfileUsb), &mut self.un_keyfile, Pick::File);
+            path_row(ui, t(Msg::FldTrusted), &mut self.un_trust, Pick::File);
+            pw_row(ui, t(Msg::FldPassword), &mut self.un_pw);
             ui.add_space(8.0);
-            if action(ui, "Estrai") {
+            if action(ui, t(Msg::BtnExtract)) {
                 let (archive, outdir, keyfile, trust, pw) = (
                     self.un_archive.clone(),
                     self.un_outdir.clone(),
@@ -793,62 +825,62 @@ impl App {
                 self.run_task(move || {
                     let secret = load_secret(&keyfile, &pw)?;
                     let trusted = load_trust(&trust)?;
-                    fs::create_dir_all(&outdir).map_err(|e| e.to_string())?;
+                    fs::create_dir_all(&outdir).map_err(|e| tf(Msg::ErrIo, &[&e]))?;
                     let w = ax::unpack_file(
                         &PathBuf::from(&archive),
                         &secret,
                         trusted.as_ref(),
                         &PathBuf::from(&outdir),
                     )
-                    .map_err(|e| e.to_string())?;
-                    Ok(format!("Estratti {} file in {}", w.len(), outdir))
+                    .map_err(|e| i18n::error_text(&e))?;
+                    Ok(tf(Msg::Extracted, &[&w.len(), &outdir]))
                 });
             }
         });
     }
 
     fn ui_keys(&mut self, ui: &mut egui::Ui) {
-        card(ui, "Genera identità di firma", |ui| {
-            path_row(ui, "File (.axid)", &mut self.kg_out, Pick::Save);
+        card(ui, t(Msg::CardKeygen), |ui| {
+            path_row(ui, t(Msg::FldIdentityFile), &mut self.kg_out, Pick::Save);
             ui.add_space(8.0);
-            if action(ui, "Genera identità") {
+            if action(ui, t(Msg::BtnKeygen)) {
                 let out = self.kg_out.clone();
                 self.run_task(move || {
                     let sk = ax::identity::generate();
-                    ax::identity::save_identity(&out, &sk).map_err(|e| e.to_string())?;
+                    ax::identity::save_identity(&out, &sk).map_err(|e| i18n::error_text(&e))?;
                     let pubp = format!("{out}.pub");
                     ax::identity::save_public(PathBuf::from(&pubp), &sk.verifying_key())
-                        .map_err(|e| e.to_string())?;
-                    Ok(format!("Identità creata: {out} (+ {pubp})"))
+                        .map_err(|e| i18n::error_text(&e))?;
+                    Ok(tf(Msg::MsgIdentityCreated, &[&out, &pubp]))
                 });
             }
         });
 
-        card(ui, "Crea keyfile (256 bit)", |ui| {
-            path_row(ui, "File keyfile", &mut self.mk_out, Pick::Save);
+        card(ui, t(Msg::CardMakeKeyfile), |ui| {
+            path_row(ui, t(Msg::FldKeyfileFile), &mut self.mk_out, Pick::Save);
             ui.add_space(8.0);
-            if action(ui, "Crea keyfile") {
+            if action(ui, t(Msg::BtnMakeKeyfile)) {
                 let out = self.mk_out.clone();
                 self.run_task(move || {
-                    fs::write(&out, ax::make_keyfile(32)).map_err(|e| e.to_string())?;
-                    Ok(format!("Keyfile da 32 byte creato: {out}"))
+                    fs::write(&out, ax::make_keyfile(32)).map_err(|e| tf(Msg::ErrIo, &[&e]))?;
+                    Ok(tf(Msg::KeyfileCreated, &[&32, &out]))
                 });
             }
         });
 
-        card(ui, "Cambia password", |ui| {
-            path_row(ui, "Archivio (.axc)", &mut self.cp_archive, Pick::File);
-            path_row(ui, "Keyfile", &mut self.cp_keyfile, Pick::File);
-            pw_row(ui, "Password attuale", &mut self.cp_oldpw);
-            pw_row(ui, "Nuova password", &mut self.cp_newpw);
+        card(ui, t(Msg::CardChangepw), |ui| {
+            path_row(ui, t(Msg::FldArchive), &mut self.cp_archive, Pick::File);
+            path_row(ui, t(Msg::FldKeyfile), &mut self.cp_keyfile, Pick::File);
+            pw_row(ui, t(Msg::CurrentPassword), &mut self.cp_oldpw);
+            pw_row(ui, t(Msg::NewPassword), &mut self.cp_newpw);
             strength_bar(ui, &self.cp_newpw);
-            pw_row(ui, "Conferma nuova", &mut self.cp_newpw2);
+            pw_row(ui, t(Msg::FldConfirmNew), &mut self.cp_newpw2);
             if let Some(pw) = password_generator(ui, &mut self.gen) {
                 self.cp_newpw = pw.clone();
                 self.cp_newpw2 = pw;
             }
             ui.add_space(8.0);
-            if action(ui, "Cambia password") {
+            if action(ui, t(Msg::CardChangepw)) {
                 let (archive, keyfile, oldpw, newpw, newpw2) = (
                     self.cp_archive.clone(),
                     self.cp_keyfile.clone(),
@@ -858,7 +890,7 @@ impl App {
                 );
                 self.run_task(move || {
                     if newpw != newpw2 {
-                        return Err("le nuove password non coincidono".into());
+                        return Err(t(Msg::NewPasswordsMismatch).into());
                     }
                     let old = load_secret(&keyfile, &oldpw)?;
                     let new = load_secret(&keyfile, &newpw)?;
@@ -868,20 +900,20 @@ impl App {
                         &new,
                         &ax::ArgonParams::strong(),
                     )
-                    .map_err(|e| e.to_string())?;
-                    Ok("Password aggiornata (dati non ricompressi).".into())
+                    .map_err(|e| i18n::error_text(&e))?;
+                    Ok(t(Msg::PasswordUpdated).into())
                 });
             }
         });
 
-        card(ui, "Aggiungi chiave", |ui| {
-            path_row(ui, "Archivio (.axc)", &mut self.ak_archive, Pick::File);
-            path_row(ui, "Keyfile", &mut self.ak_keyfile, Pick::File);
-            pw_row(ui, "Password valida", &mut self.ak_existpw);
-            pw_row(ui, "Nuova password", &mut self.ak_newpw);
+        card(ui, t(Msg::CardAddkey), |ui| {
+            path_row(ui, t(Msg::FldArchive), &mut self.ak_archive, Pick::File);
+            path_row(ui, t(Msg::FldKeyfile), &mut self.ak_keyfile, Pick::File);
+            pw_row(ui, t(Msg::FldValidPassword), &mut self.ak_existpw);
+            pw_row(ui, t(Msg::NewPassword), &mut self.ak_newpw);
             strength_bar(ui, &self.ak_newpw);
             ui.add_space(8.0);
-            if action(ui, "Aggiungi chiave") {
+            if action(ui, t(Msg::CardAddkey)) {
                 let (archive, keyfile, existpw, newpw) = (
                     self.ak_archive.clone(),
                     self.ak_keyfile.clone(),
@@ -897,19 +929,19 @@ impl App {
                         &newsec,
                         &ax::ArgonParams::strong(),
                     )
-                    .map_err(|e| e.to_string())?;
-                    Ok("Nuova chiave d'accesso aggiunta.".into())
+                    .map_err(|e| i18n::error_text(&e))?;
+                    Ok(t(Msg::KeyAdded).into())
                 });
             }
         });
 
-        card(ui, "Rimuovi chiave", |ui| {
-            path_row(ui, "Archivio (.axc)", &mut self.rk_archive, Pick::File);
-            path_row(ui, "Keyfile", &mut self.rk_keyfile, Pick::File);
-            pw_row(ui, "Password autorizzante", &mut self.rk_authpw);
-            pw_row(ui, "Password da rimuovere", &mut self.rk_targetpw);
+        card(ui, t(Msg::CardRmkey), |ui| {
+            path_row(ui, t(Msg::FldArchive), &mut self.rk_archive, Pick::File);
+            path_row(ui, t(Msg::FldKeyfile), &mut self.rk_keyfile, Pick::File);
+            pw_row(ui, t(Msg::AuthPassword), &mut self.rk_authpw);
+            pw_row(ui, t(Msg::FldRemovePassword), &mut self.rk_targetpw);
             ui.add_space(8.0);
-            if action(ui, "Rimuovi chiave") {
+            if action(ui, t(Msg::CardRmkey)) {
                 let (archive, keyfile, authpw, targetpw) = (
                     self.rk_archive.clone(),
                     self.rk_keyfile.clone(),
@@ -920,41 +952,38 @@ impl App {
                     let existing = load_secret(&keyfile, &authpw)?;
                     let target = load_secret(&keyfile, &targetpw)?;
                     ax::rmkey(&PathBuf::from(&archive), &existing, &target)
-                        .map_err(|e| e.to_string())?;
-                    Ok("Chiave d'accesso rimossa.".into())
+                        .map_err(|e| i18n::error_text(&e))?;
+                    Ok(t(Msg::KeyRemoved).into())
                 });
             }
         });
     }
 
     fn ui_recovery(&mut self, ui: &mut egui::Ui) {
-        card(ui, "Crea recovery record (.rec)", |ui| {
-            path_row(ui, "Archivio (.axc)", &mut self.pr_archive, Pick::File);
+        card(ui, t(Msg::CardProtect), |ui| {
+            path_row(ui, t(Msg::FldArchive), &mut self.pr_archive, Pick::File);
             ui.horizontal(|ui| {
-                label(ui, "Ridondanza");
+                label(ui, t(Msg::FldRedundancy));
                 ui.add(egui::Slider::new(&mut self.pr_redundancy, 1..=50).suffix("%"));
             });
             ui.add_space(8.0);
-            if action(ui, "Crea recovery record") {
+            if action(ui, t(Msg::BtnProtect)) {
                 let (archive, red) = (self.pr_archive.clone(), self.pr_redundancy);
                 self.run_task(move || {
                     let rec = PathBuf::from(format!("{archive}.rec"));
                     let rs = ax::protect(&PathBuf::from(&archive), &rec, red)
-                        .map_err(|e| e.to_string())?;
-                    Ok(format!(
-                        "Recovery record: {} blocchi dati + {} parità (tollera {} danneggiati).",
-                        rs.data_count, rs.parity_count, rs.parity_count
-                    ))
+                        .map_err(|e| i18n::error_text(&e))?;
+                    Ok(tf(Msg::MsgRecCreated, &[&rs.data_count, &rs.parity_count]))
                 });
             }
         });
 
-        card(ui, "Ripara archivio danneggiato", |ui| {
-            path_row(ui, "Archivio (.axc)", &mut self.rp_archive, Pick::File);
-            path_row(ui, "Recupero (.rec)", &mut self.rp_rec, Pick::File);
-            path_row(ui, "Uscita riparata", &mut self.rp_out, Pick::Save);
+        card(ui, t(Msg::CardRepair), |ui| {
+            path_row(ui, t(Msg::FldArchive), &mut self.rp_archive, Pick::File);
+            path_row(ui, t(Msg::FldRecFile), &mut self.rp_rec, Pick::File);
+            path_row(ui, t(Msg::FldRepairedOut), &mut self.rp_out, Pick::Save);
             ui.add_space(8.0);
-            if action(ui, "Ripara") {
+            if action(ui, t(Msg::BtnRepair)) {
                 let (archive, rec, out) = (
                     self.rp_archive.clone(),
                     self.rp_rec.clone(),
@@ -972,17 +1001,50 @@ impl App {
                         PathBuf::from(&out)
                     };
                     let r = ax::repair(&PathBuf::from(&archive), &rec_path, &out_path)
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| i18n::error_text(&e))?;
                     if r.already_ok {
-                        Ok("Archivio già integro: nessuna riparazione necessaria.".into())
+                        Ok(t(Msg::AlreadyIntact).into())
                     } else {
-                        Ok(format!(
-                            "Riparati {} blocchi. Risultato: {}",
-                            r.repaired,
-                            out_path.display()
-                        ))
+                        Ok(tf(Msg::MsgRepaired, &[&r.repaired, &out_path.display()]))
                     }
                 });
+            }
+        });
+    }
+
+    fn ui_settings(&mut self, ui: &mut egui::Ui) {
+        card(ui, t(Msg::CardSettings), |ui| {
+            let mut pref = self.settings.lang;
+            let name = |p: LangPref| match p {
+                LangPref::Auto => t(Msg::LangAuto),
+                LangPref::Fixed(lang) => lang.native_name(),
+            };
+            ui.horizontal(|ui| {
+                label(ui, t(Msg::FldLanguage));
+                egui::ComboBox::from_id_salt("language")
+                    .width(FIELD_W)
+                    .selected_text(name(pref))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut pref, LangPref::Auto, name(LangPref::Auto));
+                        for lang in Lang::ALL {
+                            let p = LangPref::Fixed(lang);
+                            ui.selectable_value(&mut pref, p, name(p));
+                        }
+                    });
+            });
+            if pref != self.settings.lang {
+                self.settings.lang = pref;
+                i18n::set_lang(pref.resolve());
+                match self.settings.save() {
+                    Ok(()) => {
+                        self.status = t(Msg::SettingsSaved).into();
+                        self.status_ok = true;
+                    }
+                    Err(e) => {
+                        self.status = tf(Msg::ErrorPrefix, &[&tf(Msg::SettingsSaveFailed, &[&e])]);
+                        self.status_ok = false;
+                    }
+                }
             }
         });
     }

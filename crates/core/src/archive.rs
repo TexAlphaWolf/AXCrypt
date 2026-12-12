@@ -1,9 +1,9 @@
-//! Orchestrazione del formato (scrive v4, legge v3/v4) in modalità **streaming**: pack/unpack
-//! lavorano a memoria limitata (un blocco alla volta), così reggono archivi
-//! più grandi della RAM. Chunking incrementale (FastCDC StreamCDC) e accesso
-//! casuale ai blocchi tramite la tabella offset nell'indice.
+//! Format orchestration (writes v4, reads v3/v4) in **streaming** mode: pack/unpack
+//! work with bounded memory (one block at a time), so they handle archives
+//! larger than RAM. Incremental chunking (FastCDC StreamCDC) and random
+//! access to blocks through the offset table in the index.
 //!
-//! Compressione/cifratura dei blocchi in parallelo (rayon) a lotti.
+//! Blocks are compressed/encrypted in parallel (rayon), in batches.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -22,14 +22,14 @@ use crate::format::{self, ArgonParams, CoreHeader, FileEntry, FileTime, Footer, 
 use crate::keys::{self, DerivedKeys, Secret};
 use crate::keyslot::{self, KeySlot, MAX_SLOTS, SLOT_REGION_LEN};
 
-/// File da inserire nell'archivio.
+/// A file to put in the archive.
 pub struct InputFile {
     pub rel_path: String,
     pub abs_path: PathBuf,
     pub mode: u32,
 }
 
-/// Statistiche di un'operazione di pack.
+/// Statistics of a pack operation.
 pub struct PackStats {
     pub orig_size: u64,
     pub archive_size: u64,
@@ -52,8 +52,8 @@ fn aad_index(core_body: &[u8]) -> Vec<u8> {
 }
 
 // =====================================================================
-// Scrittura: contesto che conta gli offset e aggiorna il digest firmato.
-// La regione keyslot NON entra nel digest (resta modificabile).
+// Writing: context that tracks offsets and updates the signed digest.
+// The keyslot region is NOT part of the digest (it stays editable).
 // =====================================================================
 
 struct OutCtx {
@@ -90,7 +90,7 @@ fn flush_batch(
     if batch.is_empty() {
         return Ok(());
     }
-    // comprimi + cifra in parallelo (l'ordine del Vec è preservato da rayon)
+    // compress + encrypt in parallel (rayon keeps the order of the Vec)
     let records: Vec<Vec<u8>> = batch
         .par_iter()
         .map(|(index, data)| -> Result<Vec<u8>> {
@@ -107,14 +107,14 @@ fn flush_batch(
         .collect::<Result<Vec<_>>>()?;
 
     for rec in records {
-        chunk_offsets.push(ctx.offset); // offset di inizio del record
+        chunk_offsets.push(ctx.offset); // start offset of the record
         ctx.hashed(&rec)?;
     }
     batch.clear();
     Ok(())
 }
 
-/// Crea un archivio scrivendolo direttamente su file, a streaming.
+/// Creates an archive by writing it straight to a file, streaming.
 pub fn pack_to_file(
     files: &[InputFile],
     out_path: &Path,
@@ -158,13 +158,13 @@ pub fn pack_to_file(
         offset: 0,
     };
 
-    // header (incluso nel digest firmato)
+    // header (included in the signed digest)
     ctx.hashed(&format::MAGIC)?;
     ctx.hashed(&(core_body.len() as u32).to_le_bytes())?;
     ctx.hashed(&core_body)?;
     debug_assert_eq!(ctx.offset, slot_region_start);
 
-    // regione keyslot (NON firmata)
+    // keyslot region (NOT signed)
     let slot0 = keyslot::wrap_slot(
         &mfk,
         secret,
@@ -200,7 +200,7 @@ pub fn pack_to_file(
         let mut batch: Vec<(u64, Vec<u8>)> = Vec::with_capacity(BATCH);
 
         for res in chunker {
-            let cd = res.map_err(|_| AxError::Corrupt("chunking in streaming fallito"))?;
+            let cd = res.map_err(|_| AxError::Corrupt("streaming chunking failed"))?;
             file_hasher.update(&cd.data);
             size += cd.data.len() as u64;
             let h = *blake3::hash(&cd.data).as_bytes();
@@ -243,7 +243,7 @@ pub fn pack_to_file(
     }
     let chunk_count = deduper.unique_count();
 
-    // indice cifrato (con la tabella offset)
+    // encrypted index (with the offset table)
     let index_off = ctx.offset;
     let index_pt = IndexPlaintext {
         entries,
@@ -276,7 +276,7 @@ pub fn pack_to_file(
     ctx.hashed(&(fbody.len() as u32).to_le_bytes())?;
     ctx.hashed(&format::FOOTER_MAGIC)?;
 
-    // firma (sul digest che esclude la regione keyslot)
+    // signature (over the digest that excludes the keyslot region)
     let digest = *ctx.hasher.finalize().as_bytes();
     let signature = crypto::sign(signing_key, &digest);
     ctx.plain(&signature)?;
@@ -292,7 +292,7 @@ pub fn pack_to_file(
 }
 
 // =====================================================================
-// Lettura / UNPACK (streaming, accesso casuale ai blocchi)
+// Reading / UNPACK (streaming, random access to blocks)
 // =====================================================================
 
 pub struct ArchiveInfo {
@@ -342,27 +342,27 @@ fn hash_range(f: &mut File, h: &mut blake3::Hasher, start: u64, end: u64) -> Res
 
 fn read_footer(f: &mut File, flen: u64) -> Result<Footer> {
     if flen < 64 + 8 {
-        return Err(AxError::Corrupt("file troppo corto"));
+        return Err(AxError::Corrupt("file too short"));
     }
-    let base = flen - 64; // inizio della firma
+    let base = flen - 64; // start of the signature
     let magic = read_at(f, base - 4, 4)?;
     if magic != format::FOOTER_MAGIC {
-        return Err(AxError::Corrupt("footer magic assente"));
+        return Err(AxError::Corrupt("footer magic missing"));
     }
     let len = u32::from_le_bytes(read_at(f, base - 8, 4)?.try_into().unwrap()) as u64;
     if len != format::FOOTER_BODY_LEN as u64 || len > base - 8 {
-        return Err(AxError::Corrupt("footer troncato o non valido"));
+        return Err(AxError::Corrupt("footer truncated or invalid"));
     }
     let fbody = read_at(f, base - 8 - len, len as usize)?;
     Footer::decode(&fbody)
 }
 
-/// Verifica la firma leggendo il file a streaming (niente caricamento totale).
+/// Verifies the signature by streaming the file (without loading it all).
 pub fn verify_signature_file(path: &Path, trusted: Option<&[u8; 32]>) -> Result<CoreHeader> {
     let mut f = File::open(path)?;
     let flen = f.metadata()?.len();
     if flen < 64 {
-        return Err(AxError::Corrupt("file troppo corto per la firma"));
+        return Err(AxError::Corrupt("file too short for the signature"));
     }
     let (core, _body) = CoreHeader::read_from(&mut f)?;
     if let Some(t) = trusted {
@@ -398,7 +398,7 @@ struct Opened {
     argon: (u32, u32, u8),
 }
 
-/// Verifica firma, apre uno slot, deriva le chiavi e carica l'indice.
+/// Verifies the signature, opens a slot, derives the keys and loads the index.
 fn open_archive(path: &Path, secret: &Secret, trusted: Option<&[u8; 32]>) -> Result<Opened> {
     let core = verify_signature_file(path, trusted)?;
     let mut f = File::open(path)?;
@@ -435,7 +435,7 @@ fn open_archive(path: &Path, secret: &Secret, trusted: Option<&[u8; 32]>) -> Res
     })
 }
 
-/// Legge header, footer e indice (per list/info).
+/// Reads header, footer and index (for list/info).
 pub fn read_index_file(
     path: &Path,
     secret: &Secret,
@@ -453,7 +453,7 @@ pub fn read_index_file(
     })
 }
 
-/// Estrae tutti i file in `out_dir`, leggendo un blocco alla volta.
+/// Extracts every file into `out_dir`, reading one block at a time.
 pub fn unpack_file(
     path: &Path,
     secret: &Secret,
@@ -477,7 +477,7 @@ pub fn unpack_file(
                 .index
                 .chunk_offsets
                 .get(ci as usize)
-                .ok_or(AxError::Corrupt("offset blocco mancante"))?;
+                .ok_or(AxError::Corrupt("missing block offset"))?;
             let (nonce, ct) = read_record_at(&mut src, off)?;
             let aad = aad_chunk(&o.core_body, &o.core.archive_id, ci);
             let packed = crypto::open(&o.data_keys.data_key, &nonce, &aad, &ct)?;
@@ -489,8 +489,8 @@ pub fn unpack_file(
         if *fh.finalize().as_bytes() != entry.blake3 {
             return Err(AxError::IntegrityFailed(entry.path.clone()));
         }
-        // Ripristina la data di modifica (archivi v4). Best effort: un
-        // filesystem che non la supporta non fa fallire l'estrazione.
+        // Restore the modification time (v4 archives). Best effort: a
+        // filesystem that does not support it does not make extraction fail.
         if let Some(t) = entry.mtime.and_then(FileTime::to_system) {
             let file = out.into_inner().map_err(|e| e.into_error())?;
             let _ = file.set_modified(t);
@@ -517,7 +517,7 @@ fn sanitize_rel(rel: &str) -> PathBuf {
 }
 
 // =====================================================================
-// GESTIONE CHIAVI (in-place sulla regione keyslot, niente ricifratura)
+// KEY MANAGEMENT (in place on the keyslot region, no re-encryption)
 // =====================================================================
 
 struct OpenRw {
@@ -547,7 +547,7 @@ fn write_region(of: &mut OpenRw, region: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Cambia la password/keyfile dello slot aperto da `old`. Dati e firma intatti.
+/// Changes the password/keyfile of the slot opened by `old`. Data and signature untouched.
 pub fn changepw(path: &Path, old: &Secret, new: &Secret, argon: &ArgonParams) -> Result<()> {
     let mut of = open_rw(path)?;
     let (mut mfk, idx) = keyslot::open_region(&of.region, old, &of.core_body)?;
@@ -565,7 +565,7 @@ pub fn changepw(path: &Path, old: &Secret, new: &Secret, argon: &ArgonParams) ->
     write_region(&mut of, &region)
 }
 
-/// Aggiunge una nuova chiave d'accesso.
+/// Adds a new access key.
 pub fn addkey(path: &Path, existing: &Secret, newsec: &Secret, argon: &ArgonParams) -> Result<()> {
     let mut of = open_rw(path)?;
     let (mut mfk, _) = keyslot::open_region(&of.region, existing, &of.core_body)?;
@@ -584,7 +584,7 @@ pub fn addkey(path: &Path, existing: &Secret, newsec: &Secret, argon: &ArgonPara
     write_region(&mut of, &region)
 }
 
-/// Rimuove la chiave che apre con `target`. Non si può togliere l'ultima.
+/// Removes the key that opens with `target`. The last one cannot be removed.
 pub fn rmkey(path: &Path, existing: &Secret, target: &Secret) -> Result<()> {
     let mut of = open_rw(path)?;
     let (mut mfk, _) = keyslot::open_region(&of.region, existing, &of.core_body)?;

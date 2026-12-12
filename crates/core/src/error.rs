@@ -1,70 +1,70 @@
-//! Tipo d'errore unico per il core.
+//! Single error type for the core.
 
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum AxError {
-    #[error("I/O: {0}")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("struttura binaria non valida: {0}")]
+    #[error("invalid binary structure: {0}")]
     Decode(&'static str),
 
-    #[error("limite del formato superato: {0}")]
+    #[error("format limit exceeded: {0}")]
     FormatLimit(&'static str),
 
-    #[error("magic o versione del formato non validi")]
+    #[error("invalid format magic or version")]
     BadMagic,
 
-    #[error("algoritmo non supportato (campo {0})")]
+    #[error("unsupported algorithm (field {0})")]
     UnsupportedAlgo(&'static str),
 
-    #[error("derivazione chiave (Argon2id) fallita: {0}")]
+    #[error("key derivation (Argon2id) failed: {0}")]
     Kdf(String),
 
-    #[error("decifratura fallita: password/keyfile errati o dati manomessi")]
+    #[error("decryption failed: wrong password/keyfile or tampered data")]
     Decrypt,
 
-    #[error("cifratura fallita")]
+    #[error("encryption failed")]
     Encrypt,
 
-    #[error("password/keyfile errati: nessuno slot corrisponde")]
+    #[error("wrong password/keyfile: no key slot matches")]
     NoMatchingSlot,
 
-    #[error("lista degli slot (accesso) manomessa")]
+    #[error("the key slot list has been tampered with")]
     SlotsTampered,
 
-    #[error("non ci sono slot liberi (massimo raggiunto)")]
+    #[error("no free key slots (maximum reached)")]
     SlotFull,
 
-    #[error("impossibile rimuovere l'ultimo slot: l'archivio resterebbe inaccessibile")]
+    #[error("cannot remove the last key slot: the archive would become inaccessible")]
     LastSlot,
 
-    #[error("firma non valida: l'archivio non è autentico o è stato manomesso")]
+    #[error("invalid signature: the archive is not authentic or has been tampered with")]
     BadSignature,
 
-    #[error("archivio firmato da una chiave non fidata")]
+    #[error("archive signed by an untrusted key")]
     UntrustedSigner,
 
-    #[error("archivio troncato o corrotto: {0}")]
+    #[error("archive truncated or corrupt: {0}")]
     Corrupt(&'static str),
 
-    #[error("verifica integrità file fallita: {0}")]
+    #[error("file integrity check failed: {0}")]
     IntegrityFailed(String),
 
-    #[error("file identità non valido")]
+    #[error("invalid identity file")]
     BadIdentity,
 
-    #[error("file di recupero non valido o di versione diversa")]
+    #[error("invalid recovery file or different version")]
     RecoveryBadMagic,
 
-    #[error("il file di recupero non corrisponde a questo archivio")]
+    #[error("the recovery file does not match this archive")]
     RecoveryMismatch,
 
-    #[error("danno troppo esteso: {corrupt} blocchi corrotti, parità disponibile {parity}")]
+    #[error("damage too extensive: {corrupt} corrupt blocks, {parity} parity blocks available")]
     RecoveryTooDamaged { corrupt: usize, parity: usize },
 
-    #[error("parametri di recupero non validi: {0}")]
+    #[error("invalid recovery parameters: {0}")]
     RecoveryParams(String),
 }
 

@@ -1,9 +1,9 @@
-//! Identità di firma: coppia di chiavi Ed25519, generazione e persistenza.
+//! Signing identity: Ed25519 key pair, generation and storage.
 //!
-//! Il file identità (`.axid`) contiene la chiave PRIVATA: va trattato come un
-//! segreto (tenerlo sulla USB con il keyfile). Il file `.axid.pub` contiene
-//! solo la chiave pubblica, condivisibile e usata come "trust anchor" in
-//! fase di estrazione.
+//! The identity file (`.axid`) holds the PRIVATE key: treat it as a secret
+//! (keep it on the USB drive with the keyfile). The `.axid.pub` file holds
+//! only the public key, which can be shared and is used as the "trust
+//! anchor" when extracting.
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use rand::rngs::OsRng;
@@ -16,7 +16,7 @@ use crate::error::{AxError, Result};
 
 const ID_MAGIC: [u8; 8] = *b"AXID1\0\0\0";
 
-/// Genera una nuova coppia di chiavi di firma.
+/// Generates a new signing key pair.
 /// The 32-byte seed comes from the system RNG and is wiped after use.
 pub fn generate() -> SigningKey {
     let mut seed = [0u8; 32];
@@ -26,19 +26,19 @@ pub fn generate() -> SigningKey {
     sk
 }
 
-/// Salva l'identità (chiave privata + pubblica) su file.
+/// Saves the identity (private + public key) to a file.
 /// Layout: `ID_MAGIC || seed(32) || pub(32)`.
 pub fn save_identity(path: impl AsRef<Path>, sk: &SigningKey) -> Result<()> {
     let mut buf = Vec::with_capacity(8 + 64);
     buf.extend_from_slice(&ID_MAGIC);
-    buf.extend_from_slice(&sk.to_bytes()); // seed privato (32)
+    buf.extend_from_slice(&sk.to_bytes()); // private seed (32)
     buf.extend_from_slice(sk.verifying_key().as_bytes()); // pub (32)
     fs::write(&path, &buf)?;
     buf.zeroize();
     Ok(())
 }
 
-/// Carica un'identità da file.
+/// Loads an identity from a file.
 pub fn load_identity(path: impl AsRef<Path>) -> Result<SigningKey> {
     let data = fs::read(&path)?;
     if data.len() != 8 + 64 || data[..8] != ID_MAGIC {
@@ -51,14 +51,14 @@ pub fn load_identity(path: impl AsRef<Path>) -> Result<SigningKey> {
     Ok(sk)
 }
 
-/// Salva la sola chiave pubblica come testo esadecimale (trust anchor).
+/// Saves only the public key, as hexadecimal text (trust anchor).
 pub fn save_public(path: impl AsRef<Path>, vk: &VerifyingKey) -> Result<()> {
     let hex = to_hex(vk.as_bytes());
     fs::write(&path, hex.as_bytes())?;
     Ok(())
 }
 
-/// Carica una chiave pubblica da file esadecimale.
+/// Loads a public key from a hexadecimal file.
 pub fn load_public(path: impl AsRef<Path>) -> Result<[u8; 32]> {
     let text = fs::read_to_string(&path)?;
     from_hex(text.trim()).ok_or(AxError::BadIdentity)

@@ -21,12 +21,12 @@ two-factor **authenticated encryption** (**password + keyfile**), with Ed25519
 
 ## Status
 
-v1.1 — working core, CLI and **GUI**, archive format **v4** (v3 archives are
+v1.2 — working core, CLI and **GUI**, archive format **v4** (v3 archives are
 still readable). Features: **multithreading** (rayon), **envelope encryption**
 (instant password change, multiple keys), **streaming** (memory-bounded
 pack/unpack, ~25 MB peak even on 1 GB+ archives), **recovery record**
 (Reed-Solomon parity), preserved **modification times** and an egui/eframe
-graphical interface.
+graphical interface in English and Italian.
 
 ### GUI
 
@@ -35,10 +35,25 @@ cargo run --release -p axcrypt-gui
 ```
 
 A window with tabs: Create archive, Extract, Keys (identity/keyfile/change
-password/add/remove key) and Recovery (create `.rec` / repair). The archive
-input can be a single file or a whole folder. Long operations run in the
-background, so the interface stays responsive. The interface text is
-currently in Italian.
+password/add/remove key), Recovery (create `.rec` / repair) and Settings. The
+archive input can be a single file or a whole folder. Long operations run in
+the background, so the interface stays responsive.
+
+### Language
+
+The CLI and the GUI are available in English and Italian. By default they
+follow the system language: Italian on a system set to Italian, English
+otherwise. To choose a language yourself:
+
+- **GUI**: open **Settings** and pick *Automatic*, *English* or *Italiano*.
+  The choice applies immediately and is saved for the next start
+  (`%APPDATA%\AXCrypt\settings.ini` on Windows,
+  `~/.config/axcrypt/settings.ini` on Linux).
+- **CLI**: add `--lang en` or `--lang it` to any command, for example
+  `axcrypt --lang it info backup.axc` or `axcrypt pack --help --lang en`.
+
+Messages from the argument parser itself (such as an unknown option) are
+always in English.
 
 ![AXCrypt interface](docs/gui-preview.png)
 
@@ -180,8 +195,8 @@ Continuous integration runs on GitHub Actions (see `.github/workflows/`):
 To publish a release, tag the release commit on `main` and push the tag:
 
 ```powershell
-git tag -a v1.1.2 -m "v1.1.2"
-git push origin v1.1.2
+git tag -a v1.2.0 -m "v1.2.0"
+git push origin v1.2.0
 ```
 
 (`.gitignore` already excludes `target/`, `*.axid`/`*.key` keys, keyfiles and

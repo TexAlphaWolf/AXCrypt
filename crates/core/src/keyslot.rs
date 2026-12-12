@@ -1,12 +1,12 @@
-//! Regione keyslot: cifratura a busta e gestione di più chiavi d'accesso.
+//! Keyslot region: envelope encryption and support for several access keys.
 //!
-//! La regione ha dimensione **fissa** (riservati `MAX_SLOTS` slot) e sta subito
-//! dopo l'header core. Così può essere riscritta sul posto — cambiare password,
-//! aggiungere o togliere una chiave — senza toccare i dati né la firma.
-//!
-//! Ogni slot avvolge la stessa MFK con una KEK diversa (password+keyfile).
-//! Un MAC (keyed-hash con la MFK) sull'insieme degli slot rileva manomissioni
-//! della lista d'accesso una volta che l'archivio viene aperto.
+//! The region has a **fixed** size (`MAX_SLOTS` slots are reserved) and sits
+//! right after the core header. It can therefore be rewritten in place
+//! (changing the password, adding or removing a key) without touching the
+//! data or the signature.
+//! Each slot wraps the same MFK with a different KEK (password+keyfile).
+//! A MAC (keyed hash with the MFK) over all the slots detects tampering with
+//! the access list once the archive is opened.
 
 use rand::RngCore;
 use zeroize::Zeroize;
@@ -15,21 +15,21 @@ use crate::crypto;
 use crate::error::{AxError, Result};
 use crate::keys::{self, Secret};
 
-/// Numero massimo di slot (chiavi) per archivio.
+/// Maximum number of slots (keys) per archive.
 pub const MAX_SLOTS: usize = 8;
-/// Dimensione in byte di uno slot serializzato.
+/// Size in bytes of a serialized slot.
 pub const SLOT_SIZE: usize = 1 + 4 + 4 + 1 + 1 + 16 + crypto::NONCE_LEN + 48;
-/// MFK(32) + tag(16) = 48 byte avvolti.
+/// MFK(32) + tag(16) = 48 wrapped bytes.
 pub const WRAPPED_LEN: usize = 48;
-/// Dimensione totale della regione: slot + MAC finale.
+/// Total size of the region: slots + final MAC.
 pub const SLOT_REGION_LEN: usize = MAX_SLOTS * SLOT_SIZE + 32;
 
-/// Flag di slot.
+/// Slot flags.
 pub mod slot_flags {
     pub const KEYFILE_REQUIRED: u8 = 1 << 0;
 }
 
-/// Uno slot d'accesso.
+/// An access slot.
 #[derive(Clone)]
 pub struct KeySlot {
     pub used: bool,
@@ -110,7 +110,7 @@ impl KeySlot {
     }
 }
 
-/// Crea uno slot che avvolge `mfk` con il segreto dato.
+/// Creates a slot that wraps `mfk` with the given secret.
 pub fn wrap_slot(
     mfk: &[u8; 32],
     secret: &Secret,
@@ -149,7 +149,7 @@ pub fn wrap_slot(
     })
 }
 
-/// Serializza gli slot in una regione completa (slot + MAC con la MFK).
+/// Serializes the slots into a complete region (slots + MAC with the MFK).
 pub fn serialize_region(slots: &[KeySlot; MAX_SLOTS], mfk: &[u8; 32]) -> [u8; SLOT_REGION_LEN] {
     let mut out = [0u8; SLOT_REGION_LEN];
     let mut o = 0;
@@ -162,10 +162,10 @@ pub fn serialize_region(slots: &[KeySlot; MAX_SLOTS], mfk: &[u8; 32]) -> [u8; SL
     out
 }
 
-/// Parsa gli slot dalla regione (senza verificare il MAC).
+/// Parses the slots from the region (without checking the MAC).
 pub fn parse_slots(region: &[u8]) -> Result<[KeySlot; MAX_SLOTS]> {
     if region.len() != SLOT_REGION_LEN {
-        return Err(AxError::Corrupt("regione keyslot di dimensione errata"));
+        return Err(AxError::Corrupt("keyslot region has the wrong size"));
     }
     let mut slots: [KeySlot; MAX_SLOTS] = std::array::from_fn(|_| KeySlot::empty());
     for (i, slot) in slots.iter_mut().enumerate() {
@@ -175,17 +175,17 @@ pub fn parse_slots(region: &[u8]) -> Result<[KeySlot; MAX_SLOTS]> {
     Ok(slots)
 }
 
-/// MAC sui byte degli slot (senza il campo MAC), con chiave = MFK.
+/// MAC over the slot bytes (without the MAC field), keyed with the MFK.
 pub fn compute_mac(mfk: &[u8; 32], slots_bytes: &[u8]) -> [u8; 32] {
     blake3::keyed_hash(mfk, slots_bytes).into()
 }
 
-/// Prova ad aprire la regione con il segreto: restituisce (MFK, indice slot).
-/// Verifica anche il MAC della lista slot.
+/// Tries to open the region with the secret: returns (MFK, slot index).
+/// Also checks the MAC of the slot list.
 pub fn open_region(region: &[u8], secret: &Secret, core_body: &[u8]) -> Result<([u8; 32], usize)> {
     let slots = parse_slots(region)?;
     for (i, slot) in slots.iter().enumerate() {
-        // slot vuoto, o con parametri KDF fuori limite (danneggiato): saltato
+        // empty slot, or KDF parameters out of bounds (damaged): skipped
         if !slot.used
             || !crate::format::argon_params_ok(
                 slot.argon_mem_kib,
@@ -210,7 +210,7 @@ pub fn open_region(region: &[u8], secret: &Secret, core_body: &[u8]) -> Result<(
             }
             let mut mfk = [0u8; 32];
             mfk.copy_from_slice(&mfk_vec);
-            // verifica l'integrità della lista slot
+            // check the integrity of the slot list
             let expect = &region[MAX_SLOTS * SLOT_SIZE..];
             let got = compute_mac(&mfk, &region[..MAX_SLOTS * SLOT_SIZE]);
             if expect != got {
@@ -223,11 +223,11 @@ pub fn open_region(region: &[u8], secret: &Secret, core_body: &[u8]) -> Result<(
     Err(AxError::NoMatchingSlot)
 }
 
-/// Trova l'indice dello slot che si apre con `secret` (senza restituire la MFK).
+/// Finds the index of the slot that opens with `secret` (without returning the MFK).
 pub fn find_slot_index(region: &[u8], secret: &Secret, core_body: &[u8]) -> Result<usize> {
     let slots = parse_slots(region)?;
     for (i, slot) in slots.iter().enumerate() {
-        // slot vuoto, o con parametri KDF fuori limite (danneggiato): saltato
+        // empty slot, or KDF parameters out of bounds (damaged): skipped
         if !slot.used
             || !crate::format::argon_params_ok(
                 slot.argon_mem_kib,
@@ -253,12 +253,12 @@ pub fn find_slot_index(region: &[u8], secret: &Secret, core_body: &[u8]) -> Resu
     Err(AxError::NoMatchingSlot)
 }
 
-/// Conta gli slot attualmente usati.
+/// Counts the slots currently in use.
 pub fn used_count(slots: &[KeySlot; MAX_SLOTS]) -> usize {
     slots.iter().filter(|s| s.used).count()
 }
 
-/// Indice del primo slot libero, se esiste.
+/// Index of the first free slot, if any.
 pub fn first_free(slots: &[KeySlot; MAX_SLOTS]) -> Option<usize> {
     slots.iter().position(|s| !s.used)
 }

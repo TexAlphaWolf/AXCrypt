@@ -1,0 +1,15 @@
+[package]
+name = "axcrypt-i18n"
+version.workspace = true
+edition.workspace = true
+description = "AXCrypt user interface translations (English and Italian)."
+license.workspace = true
+publish = false
+
+[lib]
+name = "axcrypt_i18n"
+path = "src/lib.rs"
+
+[dependencies]
+axcrypt-core = { path = "../core" }
+sys-locale = { workspace = true }

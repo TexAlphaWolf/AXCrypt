@@ -1,38 +1,43 @@
-//! CLI di AXCrypt: keygen, makekeyfile, pack, unpack, list, info.
+//! AXCrypt command-line interface: keygen, makekeyfile, pack, unpack, list,
+//! info, key management and recovery records.
+//!
+//! The interface language follows the system language; `--lang en|it`
+//! overrides it. Help texts are set at runtime from the translation table,
+//! so the clap definitions below carry no doc comments.
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{Arg, ArgAction, Command, CommandFactory, FromArgMatches, Parser, Subcommand};
 use walkdir::WalkDir;
 
 use axcrypt_core as ax;
+use axcrypt_i18n::{self as i18n, t, tf, Lang, Msg};
 
 #[derive(Parser)]
-#[command(name = "axcrypt", version, about = "Archiviatore compresso e cifrato")]
+#[command(name = "axcrypt", version)]
 struct Cli {
+    #[arg(long, global = true, value_name = "LANG", value_parser = ["en", "it"], hide_possible_values = true)]
+    lang: Option<String>,
+
     #[command(subcommand)]
     cmd: Cmd,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Genera una coppia di chiavi di firma (identità) e il file .pub.
     Keygen {
-        /// Percorso del file identità da creare (es. I:\chiavi\identity.axid)
         #[arg(long)]
         out: PathBuf,
     },
-    /// Crea un keyfile casuale da 256 bit (da tenere sulla USB).
     Makekeyfile {
         #[arg(long)]
         out: PathBuf,
-        /// Lunghezza in byte (default 32 = 256 bit).
-        #[arg(long, default_value_t = 32)]
+        #[arg(long, default_value_t = 32, hide_default_value = true)]
         len: usize,
     },
-    /// Comprime, cifra e firma una cartella o un file.
     Pack {
         #[arg(long)]
         identity: PathBuf,
@@ -42,11 +47,9 @@ enum Cmd {
         input: PathBuf,
         #[arg(long)]
         output: PathBuf,
-        /// Livello zstd (1-22, default 9).
-        #[arg(long, default_value_t = 9)]
+        #[arg(long, default_value_t = 9, hide_default_value = true)]
         level: i32,
     },
-    /// Estrae un archivio (verifica firma, poi decifra).
     Unpack {
         #[arg(long)]
         input: PathBuf,
@@ -54,11 +57,9 @@ enum Cmd {
         output: PathBuf,
         #[arg(long)]
         keyfile: Option<PathBuf>,
-        /// File .pub della chiave fidata: accetta solo archivi firmati da essa.
         #[arg(long)]
         trust: Option<PathBuf>,
     },
-    /// Elenca i file contenuti (richiede password + keyfile).
     List {
         input: PathBuf,
         #[arg(long)]
@@ -66,7 +67,6 @@ enum Cmd {
         #[arg(long)]
         trust: Option<PathBuf>,
     },
-    /// Mostra informazioni sull'archivio (header, dimensioni, dedup).
     Info {
         input: PathBuf,
         #[arg(long)]
@@ -74,68 +74,197 @@ enum Cmd {
         #[arg(long)]
         trust: Option<PathBuf>,
     },
-    /// Cambia la password (ed eventualmente il keyfile) di un archivio.
     Changepw {
         input: PathBuf,
-        /// Keyfile attuale.
         #[arg(long)]
         keyfile: Option<PathBuf>,
-        /// Nuovo keyfile (se vuoi cambiarlo; altrimenti resta quello attuale).
         #[arg(long)]
         new_keyfile: Option<PathBuf>,
     },
-    /// Aggiunge una seconda chiave d'accesso (password/keyfile) all'archivio.
     Addkey {
         input: PathBuf,
-        /// Keyfile di una chiave già valida (autorizza l'aggiunta).
         #[arg(long)]
         keyfile: Option<PathBuf>,
-        /// Keyfile della nuova chiave (default: lo stesso attuale).
         #[arg(long)]
         new_keyfile: Option<PathBuf>,
     },
-    /// Rimuove una chiave d'accesso. Richiede una chiave valida che autorizzi.
     Rmkey {
         input: PathBuf,
-        /// Keyfile di una chiave valida che autorizza l'operazione.
         #[arg(long)]
         keyfile: Option<PathBuf>,
-        /// Keyfile della chiave DA RIMUOVERE (default: lo stesso autorizzante).
         #[arg(long)]
         target_keyfile: Option<PathBuf>,
     },
-    /// Crea un file di recupero (.rec) con parità Reed-Solomon.
     Protect {
         input: PathBuf,
-        /// File .rec da creare (default: <input>.rec).
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Ridondanza percentuale (1-100, default 10).
-        #[arg(long, default_value_t = 10)]
+        #[arg(long, default_value_t = 10, hide_default_value = true)]
         redundancy: u32,
     },
-    /// Ripara un archivio danneggiato usando il file di recupero.
     Repair {
         input: PathBuf,
-        /// File .rec (default: <input>.rec).
         #[arg(long)]
         rec: Option<PathBuf>,
-        /// File riparato da scrivere (default: <input>.repaired).
         #[arg(long)]
         out: Option<PathBuf>,
     },
 }
 
 fn main() {
-    if let Err(e) = real_main() {
-        eprintln!("Errore: {e:#}");
+    let args: Vec<OsString> = std::env::args_os().collect();
+    i18n::set_lang(lang_from_args(&args).unwrap_or_else(i18n::system_lang));
+    let matches = localized_command().get_matches_from(args);
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    if let Err(e) = run(cli.cmd) {
+        eprintln!("{}", tf(Msg::ErrorPrefix, &[&error_chain(&e)]));
         std::process::exit(1);
     }
 }
 
-fn real_main() -> Result<()> {
-    let cli = Cli::parse();
-    match cli.cmd {
+/// Reads `--lang <code>` or `--lang=<code>` before clap parses the command
+/// line, so help and errors come out in the requested language.
+fn lang_from_args(args: &[OsString]) -> Option<Lang> {
+    let mut it = args.iter().skip(1).map(|a| a.to_string_lossy());
+    while let Some(arg) = it.next() {
+        if arg == "--" {
+            break;
+        }
+        if arg == "--lang" {
+            return it.next().and_then(|v| Lang::parse(&v));
+        }
+        if let Some(v) = arg.strip_prefix("--lang=") {
+            return Lang::parse(v);
+        }
+    }
+    None
+}
+
+/// Formats an error and its causes, translating core errors. The causes of
+/// a core error are already part of its message, so they are not repeated.
+fn error_chain(e: &anyhow::Error) -> String {
+    let mut parts = Vec::new();
+    for cause in e.chain() {
+        if let Some(ax_err) = cause.downcast_ref::<ax::AxError>() {
+            parts.push(i18n::error_text(ax_err));
+            break;
+        }
+        parts.push(cause.to_string());
+    }
+    parts.join(": ")
+}
+
+// ---- localized help ----
+
+fn localized_command() -> Command {
+    let mut cmd = localize_common(Cli::command())
+        .about(t(Msg::CliAbout))
+        .subcommand_help_heading(t(Msg::HelpCommands))
+        .disable_version_flag(true)
+        .arg(
+            Arg::new("version")
+                .short('V')
+                .long("version")
+                .action(ArgAction::Version)
+                .help(t(Msg::HelpVersion))
+                .help_heading(t(Msg::HelpOptions)),
+        )
+        .mut_arg("lang", |a| a.help(t(Msg::HelpLang)));
+
+    let names: Vec<String> = cmd
+        .get_subcommands()
+        .map(|s| s.get_name().to_string())
+        .collect();
+    for name in names {
+        cmd = cmd.mut_subcommand(&name, |sub| localize_subcommand(sub, &name));
+    }
+    // The `help` subcommand only exists once the command is built.
+    cmd.build();
+    cmd.mut_subcommand("help", |sub| {
+        localize_common(sub).about(t(Msg::HelpHelpCmd))
+    })
+}
+
+/// Usage heading, help flag and section headings shared by every command.
+fn localize_common(cmd: Command) -> Command {
+    let template = format!(
+        "{{before-help}}{{about-with-newline}}\n{} {{usage}}\n\n{{all-args}}{{after-help}}",
+        t(Msg::HelpUsage)
+    );
+    let mut cmd = cmd.help_template(template).disable_help_flag(true).arg(
+        Arg::new("help")
+            .short('h')
+            .long("help")
+            .action(ArgAction::Help)
+            .help(t(Msg::HelpHelp)),
+    );
+    let ids: Vec<(String, bool)> = cmd
+        .get_arguments()
+        .map(|a| (a.get_id().to_string(), a.is_positional()))
+        .collect();
+    for (id, positional) in ids {
+        let heading = if positional {
+            Msg::HelpArguments
+        } else {
+            Msg::HelpOptions
+        };
+        cmd = cmd.mut_arg(id, |a| a.help_heading(t(heading)));
+    }
+    cmd
+}
+
+fn localize_subcommand(sub: Command, name: &str) -> Command {
+    let about = match name {
+        "keygen" => Msg::CmdKeygen,
+        "makekeyfile" => Msg::CmdMakekeyfile,
+        "pack" => Msg::CmdPack,
+        "unpack" => Msg::CmdUnpack,
+        "list" => Msg::CmdList,
+        "info" => Msg::CmdInfo,
+        "changepw" => Msg::CmdChangepw,
+        "addkey" => Msg::CmdAddkey,
+        "rmkey" => Msg::CmdRmkey,
+        "protect" => Msg::CmdProtect,
+        "repair" => Msg::CmdRepair,
+        _ => return localize_common(sub),
+    };
+    let mut sub = localize_common(sub).about(t(about));
+    let ids: Vec<String> = sub
+        .get_arguments()
+        .map(|a| a.get_id().to_string())
+        .collect();
+    for id in ids {
+        if let Some(help) = arg_help(name, &id) {
+            sub = sub.mut_arg(&id, |a| a.help(t(help)));
+        }
+    }
+    sub
+}
+
+fn arg_help(cmd: &str, arg: &str) -> Option<Msg> {
+    Some(match (cmd, arg) {
+        ("keygen", "out") => Msg::ArgKeygenOut,
+        ("makekeyfile", "len") => Msg::ArgLen,
+        ("pack", "level") => Msg::ArgLevel,
+        (_, "trust") => Msg::ArgTrust,
+        ("changepw", "keyfile") => Msg::ArgCurrentKeyfile,
+        ("changepw", "new_keyfile") => Msg::ArgChangepwNewKeyfile,
+        ("addkey", "keyfile") => Msg::ArgAddkeyKeyfile,
+        ("addkey", "new_keyfile") => Msg::ArgAddkeyNewKeyfile,
+        ("rmkey", "keyfile") => Msg::ArgRmkeyKeyfile,
+        ("rmkey", "target_keyfile") => Msg::ArgTargetKeyfile,
+        ("protect", "out") => Msg::ArgProtectOut,
+        ("protect", "redundancy") => Msg::ArgRedundancy,
+        ("repair", "rec") => Msg::ArgRepairRec,
+        ("repair", "out") => Msg::ArgRepairOut,
+        _ => return None,
+    })
+}
+
+// ---- commands ----
+
+fn run(cmd: Cmd) -> Result<()> {
+    match cmd {
         Cmd::Keygen { out } => keygen(&out),
         Cmd::Makekeyfile { out, len } => makekeyfile(&out, len),
         Cmd::Pack {
@@ -191,14 +320,19 @@ fn protect(input: &Path, out: Option<&Path>, redundancy: u32) -> Result<()> {
         .unwrap_or_else(|| append_ext(input, "rec"));
     let stats = ax::protect(input, &out_path, redundancy)?;
     println!(
-        "Recovery record creato: {} ({} blocchi dati + {} di parità, blocco {} byte, overhead {} byte)",
-        out_path.display(),
-        stats.data_count,
-        stats.parity_count,
-        stats.block_size,
-        stats.overhead_bytes
+        "{}",
+        tf(
+            Msg::RecCreated,
+            &[
+                &out_path.display(),
+                &stats.data_count,
+                &stats.parity_count,
+                &stats.block_size,
+                &stats.overhead_bytes,
+            ]
+        )
     );
-    println!("Tollera fino a {} blocchi danneggiati.", stats.parity_count);
+    println!("{}", tf(Msg::RecTolerates, &[&stats.parity_count]));
     Ok(())
 }
 
@@ -211,14 +345,19 @@ fn repair(input: &Path, rec: Option<&Path>, out: Option<&Path>) -> Result<()> {
         .unwrap_or_else(|| append_ext(input, "repaired"));
     let report = ax::repair(input, &rec_path, &out_path)?;
     if report.already_ok {
-        println!("Archivio già integro: nessuna riparazione necessaria.");
+        println!("{}", t(Msg::AlreadyIntact));
     } else {
         println!(
-            "Riparati {} blocchi su {} (parità {}). Risultato: {}",
-            report.repaired,
-            report.data_count,
-            report.parity_count,
-            out_path.display()
+            "{}",
+            tf(
+                Msg::RepairedCli,
+                &[
+                    &report.repaired,
+                    &report.data_count,
+                    &report.parity_count,
+                    &out_path.display(),
+                ]
+            )
         );
     }
     Ok(())
@@ -226,25 +365,27 @@ fn repair(input: &Path, rec: Option<&Path>, out: Option<&Path>) -> Result<()> {
 
 fn keygen(out: &Path) -> Result<()> {
     let sk = ax::identity::generate();
-    ax::identity::save_identity(out, &sk).context("salvataggio identità")?;
+    ax::identity::save_identity(out, &sk).context(t(Msg::CtxSaveIdentity))?;
     let pub_path = append_ext(out, "pub");
-    ax::identity::save_public(&pub_path, &sk.verifying_key())
-        .context("salvataggio chiave pubblica")?;
-    println!("Identità creata:");
-    println!("  privata : {}", out.display());
-    println!("  pubblica: {}", pub_path.display());
-    println!("Conserva il file privato come un segreto (es. sulla USB).");
+    ax::identity::save_public(&pub_path, &sk.verifying_key()).context(t(Msg::CtxSavePublic))?;
+    let rows = [
+        (t(Msg::IdentityPrivate), out.display().to_string()),
+        (t(Msg::IdentityPublic), pub_path.display().to_string()),
+    ];
+    println!("{}", t(Msg::IdentityCreated));
+    print_rows(&rows, 2);
+    println!("{}", t(Msg::IdentityKeepSecret));
     Ok(())
 }
 
 fn makekeyfile(out: &Path, len: usize) -> Result<()> {
     if len < 16 {
-        bail!("keyfile troppo corto: usa almeno 16 byte (consigliati 32)");
+        bail!(t(Msg::KeyfileTooShort));
     }
     let kf = ax::make_keyfile(len);
-    fs::write(out, &kf).context("scrittura keyfile")?;
-    println!("Keyfile da {} byte creato: {}", len, out.display());
-    println!("Tienilo sulla chiavetta USB: senza di esso l'archivio non si apre.");
+    fs::write(out, &kf).context(t(Msg::CtxWriteKeyfile))?;
+    println!("{}", tf(Msg::KeyfileCreated, &[&len, &out.display()]));
+    println!("{}", t(Msg::KeyfileKeepUsb));
     Ok(())
 }
 
@@ -255,16 +396,16 @@ fn pack(
     output: &Path,
     level: i32,
 ) -> Result<()> {
-    let sk = ax::identity::load_identity(identity).context("caricamento identità")?;
+    let sk = ax::identity::load_identity(identity).context(t(Msg::CtxLoadIdentity))?;
     let kf = read_keyfile(keyfile)?;
-    let password = prompt_password_confirm()?;
+    let password = prompt_password_confirm(t(Msg::PromptPassword))?;
     let secret = ax::Secret::new(password.into_bytes(), kf);
 
     let files = collect_files(input)?;
     if files.is_empty() {
-        bail!("nessun file da archiviare in {}", input.display());
+        bail!(tf(Msg::NoFilesIn, &[&input.display()]));
     }
-    println!("Archiviazione di {} file...", files.len());
+    println!("{}", tf(Msg::Archiving, &[&files.len()]));
 
     let stats = ax::pack_to_file(
         &files,
@@ -276,9 +417,11 @@ fn pack(
     )?;
     report_ratio(stats.orig_size, stats.archive_size);
     println!(
-        "Archivio creato: {} ({} blocchi unici)",
-        output.display(),
-        stats.chunk_count
+        "{}",
+        tf(
+            Msg::ArchiveCreatedCli,
+            &[&output.display(), &stats.chunk_count]
+        )
     );
     Ok(())
 }
@@ -286,37 +429,46 @@ fn pack(
 fn unpack(input: &Path, output: &Path, keyfile: Option<&Path>, trust: Option<&Path>) -> Result<()> {
     let trusted = load_trust(trust)?;
     let kf = read_keyfile(keyfile)?;
-    let password = rpassword::prompt_password("Password: ").context("lettura password")?;
+    let password = prompt_password(t(Msg::PromptPassword))?;
     let secret = ax::Secret::new(password.into_bytes(), kf);
 
-    fs::create_dir_all(output).context("creazione cartella di output")?;
+    fs::create_dir_all(output).context(t(Msg::CtxCreateOutDir))?;
     let written = ax::unpack_file(input, &secret, trusted.as_ref(), output)?;
-    println!("Estratti {} file in {}", written.len(), output.display());
+    println!(
+        "{}",
+        tf(Msg::Extracted, &[&written.len(), &output.display()])
+    );
     Ok(())
 }
 
 fn list(input: &Path, keyfile: Option<&Path>, trust: Option<&Path>) -> Result<()> {
     let info = open_info(input, keyfile, trust)?;
-    println!("{:<50} {:>14}", "PERCORSO", "DIMENSIONE");
+    println!("{:<50} {:>14}", t(Msg::ListPath), t(Msg::ListSize));
     for e in &info.index.entries {
         println!("{:<50} {:>14}", e.path, e.size);
     }
-    println!("Totale: {} file", info.index.entries.len());
+    println!("{}", tf(Msg::ListTotal, &[&info.index.entries.len()]));
     Ok(())
 }
 
 fn info(input: &Path, keyfile: Option<&Path>, trust: Option<&Path>) -> Result<()> {
     let archive_len = fs::metadata(input).map(|m| m.len()).unwrap_or(0);
     let info = open_info(input, keyfile, trust)?;
-    println!("Formato versione : {}", info.header.format_version);
-    println!("Firmato da       : {}", hex(&info.header.signer_pubkey));
-    println!(
-        "Argon2id (slot)  : {} KiB, {} iter, {} lanes",
-        info.argon_mem_kib, info.argon_iters, info.argon_lanes
-    );
-    println!("Chiavi d'accesso : {}", info.slots_used);
-    println!("Blocchi unici    : {}", info.footer.chunk_count);
-    println!("File             : {}", info.index.entries.len());
+    let rows = [
+        (t(Msg::InfoFormat), info.header.format_version.to_string()),
+        (t(Msg::InfoSigner), hex(&info.header.signer_pubkey)),
+        (
+            t(Msg::InfoArgon),
+            tf(
+                Msg::InfoArgonValue,
+                &[&info.argon_mem_kib, &info.argon_iters, &info.argon_lanes],
+            ),
+        ),
+        (t(Msg::InfoKeys), info.slots_used.to_string()),
+        (t(Msg::InfoChunks), info.footer.chunk_count.to_string()),
+        (t(Msg::InfoFiles), info.index.entries.len().to_string()),
+    ];
+    print_rows(&rows, 0);
     report_ratio(info.footer.total_orig_size, archive_len);
     Ok(())
 }
@@ -324,49 +476,49 @@ fn info(input: &Path, keyfile: Option<&Path>, trust: Option<&Path>) -> Result<()
 fn changepw(input: &Path, keyfile: Option<&Path>, new_keyfile: Option<&Path>) -> Result<()> {
     let kf = read_keyfile(keyfile)?;
     let new_kf = match new_keyfile {
-        Some(p) => Some(fs::read(p).context("lettura nuovo keyfile")?),
+        Some(p) => Some(fs::read(p).context(t(Msg::CtxReadNewKeyfile))?),
         None => kf.clone(),
     };
-    let old_pw = rpassword::prompt_password("Password attuale: ").context("lettura password")?;
-    let new_pw = prompt_password_confirm_label("Nuova password")?;
+    let old_pw = prompt_password(t(Msg::CurrentPassword))?;
+    let new_pw = prompt_password_confirm(t(Msg::NewPassword))?;
     let old = ax::Secret::new(old_pw.into_bytes(), kf);
     let new = ax::Secret::new(new_pw.into_bytes(), new_kf);
     ax::changepw(input, &old, &new, &ax::ArgonParams::strong())?;
-    println!("Password aggiornata (dati non ricompressi).");
+    println!("{}", t(Msg::PasswordUpdated));
     Ok(())
 }
 
 fn addkey(input: &Path, keyfile: Option<&Path>, new_keyfile: Option<&Path>) -> Result<()> {
     let kf = read_keyfile(keyfile)?;
     let new_kf = match new_keyfile {
-        Some(p) => Some(fs::read(p).context("lettura nuovo keyfile")?),
+        Some(p) => Some(fs::read(p).context(t(Msg::CtxReadNewKeyfile))?),
         None => kf.clone(),
     };
-    let existing_pw = rpassword::prompt_password("Password di una chiave valida: ")?;
-    let new_pw = prompt_password_confirm_label("Password della nuova chiave")?;
+    let existing_pw = prompt_password(t(Msg::PromptValidKeyPassword))?;
+    let new_pw = prompt_password_confirm(t(Msg::PromptNewKeyPassword))?;
     let existing = ax::Secret::new(existing_pw.into_bytes(), kf);
     let newsec = ax::Secret::new(new_pw.into_bytes(), new_kf);
     ax::addkey(input, &existing, &newsec, &ax::ArgonParams::strong())?;
-    println!("Nuova chiave d'accesso aggiunta.");
+    println!("{}", t(Msg::KeyAdded));
     Ok(())
 }
 
 fn rmkey(input: &Path, keyfile: Option<&Path>, target_keyfile: Option<&Path>) -> Result<()> {
     let kf = read_keyfile(keyfile)?;
     let target_kf = match target_keyfile {
-        Some(p) => Some(fs::read(p).context("lettura keyfile della chiave da rimuovere")?),
+        Some(p) => Some(fs::read(p).context(t(Msg::CtxReadTargetKeyfile))?),
         None => kf.clone(),
     };
-    let auth_pw = rpassword::prompt_password("Password autorizzante: ")?;
-    let target_pw = rpassword::prompt_password("Password della chiave DA RIMUOVERE: ")?;
+    let auth_pw = prompt_password(t(Msg::AuthPassword))?;
+    let target_pw = prompt_password(t(Msg::PromptRemovePassword))?;
     let existing = ax::Secret::new(auth_pw.into_bytes(), kf);
     let target = ax::Secret::new(target_pw.into_bytes(), target_kf);
     ax::rmkey(input, &existing, &target)?;
-    println!("Chiave d'accesso rimossa.");
+    println!("{}", t(Msg::KeyRemoved));
     Ok(())
 }
 
-// ---- helper ----
+// ---- helpers ----
 
 fn open_info(
     input: &Path,
@@ -375,7 +527,7 @@ fn open_info(
 ) -> Result<ax::ArchiveInfo> {
     let trusted = load_trust(trust)?;
     let kf = read_keyfile(keyfile)?;
-    let password = rpassword::prompt_password("Password: ").context("lettura password")?;
+    let password = prompt_password(t(Msg::PromptPassword))?;
     let secret = ax::Secret::new(password.into_bytes(), kf);
     Ok(ax::read_index_file(input, &secret, trusted.as_ref())?)
 }
@@ -410,7 +562,7 @@ fn read_keyfile(path: Option<&Path>) -> Result<Option<Vec<u8>>> {
     match path {
         Some(p) => {
             Ok(Some(fs::read(p).with_context(|| {
-                format!("lettura keyfile {}", p.display())
+                tf(Msg::CtxReadKeyfile, &[&p.display()])
             })?))
         }
         None => Ok(None),
@@ -420,38 +572,47 @@ fn read_keyfile(path: Option<&Path>) -> Result<Option<Vec<u8>>> {
 fn load_trust(path: Option<&Path>) -> Result<Option<[u8; 32]>> {
     match path {
         Some(p) => Ok(Some(
-            ax::identity::load_public(p).context("lettura chiave fidata")?,
+            ax::identity::load_public(p).context(t(Msg::CtxReadTrusted))?,
         )),
         None => Ok(None),
     }
 }
 
-fn prompt_password_confirm() -> Result<String> {
-    prompt_password_confirm_label("Password")
+fn prompt_password(label: &str) -> Result<String> {
+    rpassword::prompt_password(format!("{label}: ")).context(t(Msg::CtxReadPassword))
 }
 
-fn prompt_password_confirm_label(label: &str) -> Result<String> {
-    let p1 = rpassword::prompt_password(format!("{label}: ")).context("lettura password")?;
-    let p2 = rpassword::prompt_password(format!("Conferma {}: ", label.to_lowercase()))
-        .context("lettura password")?;
+fn prompt_password_confirm(label: &str) -> Result<String> {
+    let p1 = prompt_password(label)?;
+    let p2 = prompt_password(&tf(Msg::PromptConfirm, &[&label.to_lowercase()]))?;
     if p1 != p2 {
-        bail!("le password non coincidono");
+        bail!(t(Msg::PasswordsMismatch));
     }
     if p1.len() < 8 {
-        eprintln!("Attenzione: password corta. Usa una passphrase lunga + il keyfile.");
+        eprintln!("{}", t(Msg::WarnShortPassword));
     }
     Ok(p1)
+}
+
+/// Prints `label : value` rows with the labels padded to the same width.
+fn print_rows(rows: &[(&str, String)], indent: usize) {
+    let width = rows
+        .iter()
+        .map(|(l, _)| l.chars().count())
+        .max()
+        .unwrap_or(0);
+    for (label, value) in rows {
+        let pad = width - label.chars().count();
+        println!("{:indent$}{label}{:pad$} : {value}", "", "");
+    }
 }
 
 fn report_ratio(orig: u64, archive: u64) {
     if orig == 0 {
         return;
     }
-    let ratio = archive as f64 / orig as f64 * 100.0;
-    println!(
-        "Originale: {} byte  →  Archivio: {} byte  ({:.1}% dell'originale)",
-        orig, archive, ratio
-    );
+    let ratio = format!("{:.1}", archive as f64 / orig as f64 * 100.0);
+    println!("{}", tf(Msg::Ratio, &[&orig, &archive, &ratio]));
 }
 
 fn append_ext(path: &Path, ext: &str) -> PathBuf {
@@ -463,4 +624,63 @@ fn append_ext(path: &Path, ext: &str) -> PathBuf {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// The language is process-wide: tests that change it run one at a time.
+    static LANG_LOCK: Mutex<()> = Mutex::new(());
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn lang_flag_is_read_before_parsing() {
+        assert_eq!(
+            lang_from_args(&args(&["axcrypt", "--lang", "it", "info", "a"])),
+            Some(Lang::It)
+        );
+        assert_eq!(
+            lang_from_args(&args(&["axcrypt", "list", "a", "--lang=en"])),
+            Some(Lang::En)
+        );
+        assert_eq!(lang_from_args(&args(&["axcrypt", "list", "a"])), None);
+        assert_eq!(
+            lang_from_args(&args(&["axcrypt", "list", "--", "--lang", "it"])),
+            None
+        );
+    }
+
+    #[test]
+    fn localized_command_is_valid_in_every_language() {
+        let _guard = LANG_LOCK.lock().unwrap();
+        for lang in Lang::ALL {
+            i18n::set_lang(lang);
+            localized_command().debug_assert();
+            let mut cmd = localized_command();
+            let help = cmd.render_help().to_string();
+            assert!(help.contains(t(Msg::CliAbout)), "{lang:?}: {help}");
+            assert!(help.contains(t(Msg::HelpUsage)), "{lang:?}: {help}");
+            let m = cmd
+                .try_get_matches_from_mut(["axcrypt", "--lang", lang.code(), "list", "a.axc"])
+                .unwrap();
+            let cli = Cli::from_arg_matches(&m).unwrap();
+            assert_eq!(cli.lang.as_deref(), Some(lang.code()));
+            assert!(matches!(cli.cmd, Cmd::List { .. }));
+        }
+        i18n::set_lang(Lang::En);
+    }
+
+    #[test]
+    fn core_errors_are_translated_once() {
+        let _guard = LANG_LOCK.lock().unwrap();
+        i18n::set_lang(Lang::En);
+        let e = anyhow::Error::new(ax::AxError::Io(std::io::Error::other("disk")))
+            .context("reading keyfile x");
+        assert_eq!(error_chain(&e), "reading keyfile x: I/O error: disk");
+    }
 }

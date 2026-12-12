@@ -1,8 +1,8 @@
-//! Generatore di password e stima della robustezza (entropia).
+//! Password generator and strength (entropy) estimate.
 //!
-//! Selezione uniforme da un RNG di sistema; garantisce almeno un carattere per
-//! ogni classe scelta, poi mescola. La stima di entropia usa la dimensione del
-//! pool dei caratteri effettivamente presenti.
+//! Uniform selection from the system RNG; guarantees at least one character
+//! from each chosen class, then shuffles. The entropy estimate uses the size
+//! of the pool of characters actually present.
 
 use rand::rngs::OsRng;
 use rand::seq::SliceRandom;
@@ -13,7 +13,7 @@ const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const DIGITS: &[u8] = b"0123456789";
 const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{};:,.?/";
 
-/// Classi di caratteri da includere.
+/// Character classes to include.
 #[derive(Clone, Copy)]
 pub struct PwOptions {
     pub length: usize,
@@ -53,15 +53,15 @@ impl PwOptions {
         v
     }
 
-    /// Dimensione totale del pool di caratteri.
+    /// Total size of the character pool.
     pub fn pool_size(&self) -> usize {
         self.pools().iter().map(|p| p.len()).sum()
     }
 }
 
-/// Genera una password secondo le opzioni. Se nessuna classe è selezionata,
-/// usa le minuscole come fallback. La lunghezza è almeno pari al numero di
-/// classi selezionate.
+/// Generates a password from the options. If no class is selected,
+/// lowercase letters are used as a fallback. The length is at least the
+/// number of selected classes.
 pub fn generate_password(opts: &PwOptions) -> String {
     let mut pools = opts.pools();
     if pools.is_empty() {
@@ -72,11 +72,11 @@ pub fn generate_password(opts: &PwOptions) -> String {
 
     let mut rng = OsRng;
     let mut chars: Vec<u8> = Vec::with_capacity(len);
-    // almeno un carattere per classe selezionata
+    // at least one character from each selected class
     for pool in &pools {
         chars.push(pool[rng.gen_range(0..pool.len())]);
     }
-    // riempi il resto pescando dall'insieme totale
+    // fill the rest by drawing from the whole set
     while chars.len() < len {
         chars.push(all[rng.gen_range(0..all.len())]);
     }
@@ -84,7 +84,7 @@ pub fn generate_password(opts: &PwOptions) -> String {
     String::from_utf8(chars).unwrap_or_default()
 }
 
-/// Entropia in bit per una password lunga `len` su un pool di `pool_size`.
+/// Entropy in bits of a password of length `len` over a pool of `pool_size`.
 pub fn entropy_bits(len: usize, pool_size: usize) -> f64 {
     if pool_size <= 1 || len == 0 {
         return 0.0;
@@ -92,7 +92,7 @@ pub fn entropy_bits(len: usize, pool_size: usize) -> f64 {
     len as f64 * (pool_size as f64).log2()
 }
 
-/// Stima l'entropia di una password esistente in base alle classi presenti.
+/// Estimates the entropy of an existing password from the classes it contains.
 pub fn estimate_entropy(pw: &str) -> f64 {
     if pw.is_empty() {
         return 0.0;
@@ -118,7 +118,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lunghezza_e_classi() {
+    fn length_and_classes() {
         let opts = PwOptions {
             length: 24,
             lower: true,
@@ -135,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn solo_cifre() {
+    fn digits_only() {
         let opts = PwOptions {
             length: 10,
             lower: false,
@@ -149,13 +149,13 @@ mod tests {
     }
 
     #[test]
-    fn entropia_cresce_con_lunghezza() {
+    fn entropy_grows_with_length() {
         assert!(entropy_bits(20, 90) > entropy_bits(10, 90));
         assert!(estimate_entropy("aaaaaaaa") < estimate_entropy("aA1!aA1!"));
     }
 
     #[test]
-    fn password_diverse() {
+    fn passwords_differ() {
         let o = PwOptions::default();
         assert_ne!(generate_password(&o), generate_password(&o));
     }

@@ -493,10 +493,11 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "axcrypt-cli"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "axcrypt-core",
+ "axcrypt-i18n",
  "clap",
  "rpassword",
  "walkdir",
@@ -504,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "axcrypt-core"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "argon2",
  "blake3",
@@ -521,12 +522,21 @@ dependencies = [
 
 [[package]]
 name = "axcrypt-gui"
-version = "1.1.2"
+version = "1.2.0"
 dependencies = [
  "axcrypt-core",
+ "axcrypt-i18n",
  "eframe",
  "rfd",
  "walkdir",
+]
+
+[[package]]
+name = "axcrypt-i18n"
+version = "1.2.0"
+dependencies = [
+ "axcrypt-core",
+ "sys-locale",
 ]
 
 [[package]]

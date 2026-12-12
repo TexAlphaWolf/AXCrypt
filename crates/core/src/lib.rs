@@ -1,9 +1,9 @@
-//! AXCrypt core (formato v4, legge anche v3): compressione + cifratura a
-//! busta + firma.
-//! Pack/unpack a streaming (memoria limitata).
+//! AXCrypt core (writes format v4, also reads v3): compression + envelope
+//! encryption + signing.
+//! Streaming pack/unpack (bounded memory).
 //!
-//! API pubblica riusata da CLI e GUI. Nessun algoritmo crittografico è
-//! implementato qui: si usano solo librerie verificate.
+//! Public API used by the CLI and the GUI. No cryptographic algorithm is
+//! implemented here: only vetted libraries are used.
 
 pub mod archive;
 pub mod chunk;
@@ -33,7 +33,7 @@ pub use recovery::{protect, repair, RecoveryStats, RepairReport};
 
 use rand::RngCore;
 
-/// Genera un keyfile casuale da `len` byte (consigliato 32 = 256 bit).
+/// Generates a random keyfile of `len` bytes (32 = 256 bits recommended).
 pub fn make_keyfile(len: usize) -> Vec<u8> {
     let mut buf = vec![0u8; len];
     rand::rngs::OsRng.fill_bytes(&mut buf);
@@ -41,7 +41,7 @@ pub fn make_keyfile(len: usize) -> Vec<u8> {
 }
 
 // =====================================================================
-// TEST
+// TESTS
 // =====================================================================
 #[cfg(test)]
 mod tests {
@@ -58,31 +58,31 @@ mod tests {
         p
     }
 
-    /// Set vario: testo ripetitivo, duplicato (dedup), binario incomprimibile,
-    /// file vuoto, file annidato.
+    /// Mixed set: repetitive text, a duplicate (dedup), incompressible binary,
+    /// an empty file, a nested file.
     fn make_sample(dir: &Path) -> Vec<InputFile> {
         let src = dir.join("src");
         fs::create_dir_all(src.join("sub")).unwrap();
-        let testo = "riga di testo ripetuta ".repeat(40000);
-        fs::write(src.join("testo.txt"), &testo).unwrap();
-        fs::write(src.join("dup.txt"), &testo).unwrap();
+        let text = "repeated line of text ".repeat(40000);
+        fs::write(src.join("text.txt"), &text).unwrap();
+        fs::write(src.join("dup.txt"), &text).unwrap();
         let mut bin = vec![0u8; 500_000];
         rand::rngs::OsRng.fill_bytes(&mut bin);
-        fs::write(src.join("dati.bin"), &bin).unwrap();
-        fs::write(src.join("vuoto.dat"), b"").unwrap();
-        fs::write(src.join("sub").join("nota.txt"), b"nota breve").unwrap();
+        fs::write(src.join("data.bin"), &bin).unwrap();
+        fs::write(src.join("empty.dat"), b"").unwrap();
+        fs::write(src.join("sub").join("note.txt"), b"short note").unwrap();
 
         [
-            "testo.txt",
+            "text.txt",
             "dup.txt",
-            "dati.bin",
-            "vuoto.dat",
-            "sub/nota.txt",
+            "data.bin",
+            "empty.dat",
+            "sub/note.txt",
         ]
         .iter()
         .map(|rel| {
             let abs = if rel.contains('/') {
-                src.join("sub").join("nota.txt")
+                src.join("sub").join("note.txt")
             } else {
                 src.join(rel)
             };
@@ -99,7 +99,7 @@ mod tests {
         Secret::new(pw.as_bytes().to_vec(), kf)
     }
 
-    /// Crea un archivio su file e restituisce (percorso, trusted, files, src).
+    /// Creates an archive on disk and returns (path, trusted, files, src).
     fn pack_sample(dir: &Path, sec: &Secret) -> (PathBuf, [u8; 32], Vec<InputFile>, PathBuf) {
         let files = make_sample(dir);
         let sk = identity::generate();
@@ -121,14 +121,14 @@ mod tests {
         for f in files {
             let original = fs::read(&f.abs_path).unwrap();
             let restored = fs::read(out.join(&f.rel_path)).unwrap();
-            assert_eq!(original, restored, "file diverso: {}", f.rel_path);
+            assert_eq!(original, restored, "file differs: {}", f.rel_path);
         }
     }
 
     #[test]
-    fn roundtrip_e_integrita() {
+    fn round_trip_and_integrity() {
         let dir = tmpdir();
-        let sec = secret("Password-Forte-123", Some(make_keyfile(32)));
+        let sec = secret("Strong-Password-123", Some(make_keyfile(32)));
         let (axc, trusted, files, _src) = pack_sample(&dir, &sec);
 
         let info = read_index_file(&axc, &sec, Some(&trusted)).unwrap();
@@ -143,16 +143,16 @@ mod tests {
     }
 
     #[test]
-    fn dedup_condivide_i_blocchi() {
+    fn dedup_shares_blocks() {
         let dir = tmpdir();
         let sec = secret("pw-dedup", Some(make_keyfile(32)));
         let (axc, trusted, _f, _s) = pack_sample(&dir, &sec);
         let info = read_index_file(&axc, &sec, Some(&trusted)).unwrap();
-        let testo = &info
+        let text = &info
             .index
             .entries
             .iter()
-            .find(|e| e.path == "testo.txt")
+            .find(|e| e.path == "text.txt")
             .unwrap()
             .chunks;
         let dup = &info
@@ -162,19 +162,16 @@ mod tests {
             .find(|e| e.path == "dup.txt")
             .unwrap()
             .chunks;
-        assert_eq!(
-            testo, dup,
-            "i file identici devono referenziare gli stessi blocchi"
-        );
+        assert_eq!(text, dup, "identical files must reference the same blocks");
     }
 
     #[test]
-    fn password_errata_fallisce() {
+    fn wrong_password_fails() {
         let dir = tmpdir();
         let kf = make_keyfile(32);
-        let sec = secret("giusta", Some(kf.clone()));
+        let sec = secret("right", Some(kf.clone()));
         let (axc, _t, _f, _s) = pack_sample(&dir, &sec);
-        let wrong = secret("sbagliata", Some(kf));
+        let wrong = secret("wrong", Some(kf));
         assert!(matches!(
             read_index_file(&axc, &wrong, None),
             Err(AxError::NoMatchingSlot)
@@ -182,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn keyfile_errato_fallisce() {
+    fn wrong_keyfile_fails() {
         let dir = tmpdir();
         let sec = secret("pw", Some(make_keyfile(32)));
         let (axc, _t, _f, _s) = pack_sample(&dir, &sec);
@@ -191,23 +188,23 @@ mod tests {
     }
 
     #[test]
-    fn firmatario_non_fidato_rifiutato() {
+    fn untrusted_signer_rejected() {
         let dir = tmpdir();
         let sec = secret("pw", Some(make_keyfile(32)));
         let (axc, _t, _f, _s) = pack_sample(&dir, &sec);
-        let altra = identity::generate().verifying_key().to_bytes();
+        let other = identity::generate().verifying_key().to_bytes();
         assert!(matches!(
-            read_index_file(&axc, &sec, Some(&altra)),
+            read_index_file(&axc, &sec, Some(&other)),
             Err(AxError::UntrustedSigner)
         ));
     }
 
     #[test]
-    fn dati_manomessi_rifiutati() {
+    fn tampered_data_rejected() {
         let dir = tmpdir();
         let sec = secret("pw", Some(make_keyfile(32)));
         let (axc, trusted, _f, _s) = pack_sample(&dir, &sec);
-        // altera un byte a metà file (nello stream dei blocchi)
+        // change one byte halfway through the file (in the block stream)
         let mut bytes = fs::read(&axc).unwrap();
         let pos = bytes.len() / 2;
         bytes[pos] ^= 0xFF;
@@ -216,7 +213,7 @@ mod tests {
     }
 
     #[test]
-    fn lista_slot_manomessa_rilevata() {
+    fn tampered_slot_list_detected() {
         let dir = tmpdir();
         let sec = secret("pw", Some(make_keyfile(32)));
         let (axc, trusted, _f, _s) = pack_sample(&dir, &sec);
@@ -225,9 +222,9 @@ mod tests {
         let mac_byte = (core.slot_region_start + core.slot_region_len - 1) as usize;
         bytes[mac_byte] ^= 0xFF;
         fs::write(&axc, &bytes).unwrap();
-        // la firma resta valida (non copre i keyslot)...
+        // the signature stays valid (it does not cover the keyslots)...
         assert!(verify_signature_file(&axc, Some(&trusted)).is_ok());
-        // ...ma l'apertura rileva la manomissione
+        // ...but opening the archive detects the tampering
         assert!(matches!(
             read_index_file(&axc, &sec, None),
             Err(AxError::SlotsTampered)
@@ -235,13 +232,13 @@ mod tests {
     }
 
     #[test]
-    fn changepw_cambia_solo_la_password() {
+    fn changepw_changes_only_the_password() {
         let dir = tmpdir();
         let kf = make_keyfile(32);
-        let old = secret("vecchia", Some(kf.clone()));
+        let old = secret("old", Some(kf.clone()));
         let (axc, trusted, files, _s) = pack_sample(&dir, &old);
 
-        let new = secret("nuova", Some(kf));
+        let new = secret("new", Some(kf));
         changepw(&axc, &old, &new, &ArgonParams::fast()).unwrap();
 
         assert!(read_index_file(&axc, &old, None).is_err());
@@ -256,13 +253,13 @@ mod tests {
     }
 
     #[test]
-    fn addkey_e_rmkey() {
+    fn addkey_and_rmkey() {
         let dir = tmpdir();
         let kf = make_keyfile(32);
-        let a = secret("chiave-A", Some(kf.clone()));
+        let a = secret("key-A", Some(kf.clone()));
         let (axc, trusted, _f, _s) = pack_sample(&dir, &a);
 
-        let b = secret("chiave-B", Some(kf));
+        let b = secret("key-B", Some(kf));
         addkey(&axc, &a, &b, &ArgonParams::fast()).unwrap();
         assert!(read_index_file(&axc, &a, Some(&trusted)).is_ok());
         assert!(read_index_file(&axc, &b, Some(&trusted)).is_ok());
@@ -275,7 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn molti_file() {
+    fn many_files() {
         let dir = tmpdir();
         let src = dir.join("many");
         fs::create_dir_all(&src).unwrap();
@@ -283,7 +280,7 @@ mod tests {
         for i in 0..200 {
             let name = format!("f{:03}.txt", i);
             let p = src.join(&name);
-            fs::write(&p, format!("contenuto file {}\n", i).repeat(50)).unwrap();
+            fs::write(&p, format!("file contents {}\n", i).repeat(50)).unwrap();
             files.push(InputFile {
                 rel_path: name,
                 abs_path: p,
@@ -311,20 +308,20 @@ mod tests {
     }
 
     #[test]
-    fn recovery_ripara_corruzione() {
+    fn recovery_repairs_corruption() {
         let dir = tmpdir();
         let sec = secret("pw-rec", Some(make_keyfile(32)));
         let (axc, trusted, files, _s) = pack_sample(&dir, &sec);
 
-        // copia pristina per il confronto finale
+        // pristine copy for the final comparison
         let pristine = fs::read(&axc).unwrap();
 
-        // crea il recovery record al 20%
+        // create the recovery record at 20%
         let rec = dir.join("a.axc.rec");
         let stats = protect(&axc, &rec, 20).unwrap();
         assert!(stats.parity_count >= 1);
 
-        // corrompi 5 regioni distinte dell'archivio
+        // corrupt 5 separate regions of the archive
         let mut bytes = pristine.clone();
         let spacing = bytes.len() / 10;
         for k in 0..5 {
@@ -332,19 +329,19 @@ mod tests {
             bytes[pos] ^= 0xFF;
         }
         fs::write(&axc, &bytes).unwrap();
-        // ora l'archivio corrotto non deve nemmeno aprirsi
+        // now the corrupted archive must not even open
         assert!(read_index_file(&axc, &sec, Some(&trusted)).is_err());
 
-        // ripara
+        // repair
         let repaired = dir.join("a.repaired.axc");
         let report = repair(&axc, &rec, &repaired).unwrap();
         assert!(!report.already_ok);
         assert!(report.repaired >= 1);
 
-        // il file riparato deve essere identico all'originale
+        // the repaired file must be identical to the original
         assert_eq!(fs::read(&repaired).unwrap(), pristine);
 
-        // e deve tornare apribile ed estraibile
+        // and it must open and extract again
         let out = dir.join("out");
         fs::create_dir_all(&out).unwrap();
         unpack_file(&repaired, &sec, Some(&trusted), &out).unwrap();
@@ -352,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn recovery_gia_integro() {
+    fn recovery_already_intact() {
         let dir = tmpdir();
         let sec = secret("pw", Some(make_keyfile(32)));
         let (axc, _t, _f, _s) = pack_sample(&dir, &sec);
@@ -365,15 +362,15 @@ mod tests {
     }
 
     #[test]
-    fn recovery_troppo_danno() {
+    fn recovery_too_much_damage() {
         let dir = tmpdir();
         let sec = secret("pw", Some(make_keyfile(32)));
         let (axc, _t, _f, _s) = pack_sample(&dir, &sec);
         let pristine = fs::read(&axc).unwrap();
-        // ridondanza minima: parità = 2 blocchi
+        // minimum redundancy: parity = 2 blocks
         let rec = dir.join("a.axc.rec");
         let stats = protect(&axc, &rec, 1).unwrap();
-        // corrompi più blocchi della parità disponibile
+        // corrupt more blocks than the available parity
         let mut bytes = pristine.clone();
         let spacing = bytes.len() / (stats.parity_count + 5);
         for k in 0..(stats.parity_count + 3) {
@@ -389,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn recovery_danni_anche_nella_parita() {
+    fn recovery_damage_in_parity_too() {
         let dir = tmpdir();
         let sec = secret("pw", Some(make_keyfile(32)));
         let (axc, trusted, files, _s) = pack_sample(&dir, &sec);
@@ -397,14 +394,14 @@ mod tests {
         let rec = dir.join("a.axc.rec");
         protect(&axc, &rec, 20).unwrap();
 
-        // danneggia 10 punti dell'archivio...
+        // damage 10 spots in the archive...
         let mut bytes = pristine.clone();
         let step = bytes.len() / 12;
         for k in 1..=10 {
             bytes[k * step] ^= 0x5A;
         }
         fs::write(&axc, &bytes).unwrap();
-        // ...e 3 punti nella parità del .rec (in coda al file)
+        // ...and 3 spots in the .rec parity (at the end of the file)
         let mut rbytes = fs::read(&rec).unwrap();
         let n = rbytes.len();
         for k in 1..=3 {
@@ -412,18 +409,18 @@ mod tests {
         }
         fs::write(&rec, &rbytes).unwrap();
 
-        let out = dir.join("riparato.axc");
+        let out = dir.join("repaired.axc");
         let report = repair(&axc, &rec, &out).unwrap();
         assert!(report.repaired >= 1);
         assert_eq!(fs::read(&out).unwrap(), pristine);
-        let dest = dir.join("estratti");
+        let dest = dir.join("extracted");
         fs::create_dir_all(&dest).unwrap();
         unpack_file(&out, &sec, Some(&trusted), &dest).unwrap();
         compare_extracted(&dest, &files);
     }
 
     #[test]
-    fn recovery_archivio_troncato() {
+    fn recovery_truncated_archive() {
         let dir = tmpdir();
         let sec = secret("pw", Some(make_keyfile(32)));
         let (axc, _t, _f, _s) = pack_sample(&dir, &sec);
@@ -431,19 +428,19 @@ mod tests {
         let rec = dir.join("a.axc.rec");
         protect(&axc, &rec, 10).unwrap();
 
-        // copia interrotta: mancano gli ultimi 1000 byte
+        // interrupted copy: the last 1000 bytes are missing
         fs::write(&axc, &pristine[..pristine.len() - 1000]).unwrap();
-        let out = dir.join("riparato.axc");
+        let out = dir.join("repaired.axc");
         repair(&axc, &rec, &out).unwrap();
         assert_eq!(fs::read(&out).unwrap(), pristine);
     }
 
     #[test]
-    fn recovery_rec_v1_rifiutato() {
+    fn recovery_rec_v1_rejected() {
         let dir = tmpdir();
         let sec = secret("pw", Some(make_keyfile(32)));
         let (axc, _t, _f, _s) = pack_sample(&dir, &sec);
-        let rec = dir.join("vecchio.rec");
+        let rec = dir.join("old.rec");
         let mut fake = b"AXCREC1\0".to_vec();
         fake.extend_from_slice(&[0u8; 64]);
         fs::write(&rec, &fake).unwrap();
@@ -454,22 +451,22 @@ mod tests {
     }
 
     #[test]
-    fn file_grande_un_solo_file() {
-        // un singolo file da ~30 MB: verifica il percorso a streaming e la
-        // ricostruzione via tabella offset.
+    fn single_large_file() {
+        // a single ~30 MB file: checks the streaming path and the
+        // reconstruction through the offset table.
         let dir = tmpdir();
         let src = dir.join("big");
         fs::create_dir_all(&src).unwrap();
         let mut data = vec![0u8; 30 * 1024 * 1024];
         rand::rngs::OsRng.fill_bytes(&mut data);
-        // inserisco una porzione ripetuta per avere un po' di dedup interna
+        // insert a repeated section to get some internal dedup
         for i in 0..data.len() / 2 {
             data[i] = (i % 251) as u8;
         }
-        let p = src.join("grande.dat");
+        let p = src.join("large.dat");
         fs::write(&p, &data).unwrap();
         let files = vec![InputFile {
-            rel_path: "grande.dat".into(),
+            rel_path: "large.dat".into(),
             abs_path: p,
             mode: 0,
         }];
@@ -490,7 +487,7 @@ mod tests {
         let out = dir.join("out");
         fs::create_dir_all(&out).unwrap();
         unpack_file(&axc, &sec, Some(&trusted), &out).unwrap();
-        let restored = fs::read(out.join("grande.dat")).unwrap();
-        assert_eq!(restored, data, "il file grande deve tornare identico");
+        let restored = fs::read(out.join("large.dat")).unwrap();
+        assert_eq!(restored, data, "the large file must come back identical");
     }
 }

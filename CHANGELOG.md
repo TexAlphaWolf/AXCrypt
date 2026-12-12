@@ -8,6 +8,37 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 > 1.0.1. There is no 1.0.0 release and no 0.6.x release: the work previously
 > drafted as 0.6.0 and 0.6.1 was never tagged and shipped as part of 1.0.1.
 
+## [1.2.0] - 2026-12-12
+
+### Added
+- **English and Italian interface** for the CLI and the GUI, with English as
+  the default. The language follows the system language (Italian on an
+  Italian system, English otherwise) and can be chosen explicitly:
+  - CLI: new global `--lang en|it` flag; help texts, prompts, messages and
+    errors follow it.
+  - GUI: new **Settings** tab with *Automatic*, *English* and *Italiano*;
+    the choice applies immediately and is saved between runs.
+- New `axcrypt-i18n` crate with the translation table (every key has both
+  an English and an Italian text, checked by a test) and the translation of
+  core errors.
+
+### Changed
+- All source code comments are now in English, and the core's own error
+  messages and diagnostic details are English. Test fixtures are unchanged.
+- The archive format is unchanged; all compatibility tests still pass.
+- `SECURITY.md`: 1.2.x is now the supported line, 1.1.x gets critical fixes
+  only.
+- Dependencies updated: `clap` 4.6.10, `zstd` 0.14.5, `anyhow` 1.0.105,
+  `blake3` 1.8.9.
+
+### CI
+- The security audit workflow runs `cargo audit` directly (cargo-audit
+  0.23.0, installed with `--locked` and cached) instead of
+  `rustsec/audit-check@v2`, whose latest release still runs on the
+  deprecated Node.js 20. It still fails on vulnerabilities, and scheduled
+  runs open an issue when advisories are found. The other actions already
+  run on Node.js 24.
+
 ## [1.1.2] - 2026-12-12
 
 ### Security
@@ -162,6 +193,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Metadata (file names included) is encrypted; signatures are checked against
   a trusted signer (`--trust`).
 
+[1.2.0]: https://github.com/TexAlphaWolf/AXCrypt/compare/v1.1.2...v1.2.0
 [1.1.2]: https://github.com/TexAlphaWolf/AXCrypt/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/TexAlphaWolf/AXCrypt/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/TexAlphaWolf/AXCrypt/compare/v1.0.1...v1.1.0

@@ -11,12 +11,52 @@ on:
 permissions:
   contents: read
   issues: write
-  checks: write
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_AUDIT_VERSION: 0.23.0
 jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: rustsec/audit-check@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo-audit
+        id: cache-audit
+        uses: actions/cache@v6
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ runner.os }}-${{ env.CARGO_AUDIT_VERSION }}
+      - name: Install cargo-audit
+        if: steps.cache-audit.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --locked --version "$CARGO_AUDIT_VERSION"
+      # Fails on vulnerabilities; warnings (unmaintained, yanked) are
+      # reported without failing, as with rustsec/audit-check.
+      - name: Run cargo audit
+        run: |
+          set -o pipefail
+          cargo audit 2>&1 | tee audit.txt
+      - name: Add the report to the job summary
+        if: always()
+        run: |
+          if [ -f audit.txt ]; then
+            { echo '### cargo audit'; echo '```'; cat audit.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # Scheduled runs open an issue when advisories are found, unless one is
+      # already open.
+      - name: Open an issue for scheduled failures
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Security audit: vulnerable dependencies found"
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq 'length')
+          if [ "$open" = "0" ]; then
+            {
+              echo "The scheduled \`cargo audit\` run found advisories: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+              echo
+              echo '```'
+              cat audit.txt
+              echo '```'
+            } > body.md
+            gh issue create --title "$title" --body-file body.md
+          fi

@@ -1,27 +1,27 @@
-//! Codec binario delle strutture del formato, senza serde/bincode.
+//! Binary codec for the format structures, without serde/bincode.
 //!
-//! Regole comuni: interi little-endian, array a taglia fissa scritti grezzi,
-//! sequenze e stringhe precedute dalla loro lunghezza.
+//! Common rules: little-endian integers, fixed-size arrays written raw,
+//! sequences and strings preceded by their length.
 //!
-//! - **v4**: lunghezze a `u32` (indice più compatto).
-//! - **v3**: lunghezze a `u64`. È esattamente il layout che produceva
-//!   `bincode` 1.x con la configurazione di default, quindi gli archivi v3
-//!   restano leggibili senza la dipendenza.
+//! - **v4**: `u32` lengths (more compact index).
+//! - **v3**: `u64` lengths. This is exactly the layout `bincode` 1.x
+//!   produced with its default configuration, so v3 archives stay readable
+//!   without that dependency.
 //!
-//! Il decoder è difensivo: ogni lettura è controllata sui limiti, una
-//! lunghezza dichiarata non può superare i byte rimasti (niente allocazioni
-//! enormi da input malformati) e i byte in eccesso sono un errore.
+//! The decoder is defensive: every read is bounds-checked, a declared
+//! length cannot exceed the remaining bytes (no huge allocations from
+//! malformed input) and trailing bytes are an error.
 
 use crate::error::{AxError, Result};
 
-/// Larghezza del prefisso di lunghezza per sequenze e stringhe.
+/// Width of the length prefix for sequences and strings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LenWidth {
     U32,
     U64,
 }
 
-/// Scrittore in un buffer di memoria.
+/// Writer into an in-memory buffer.
 pub struct Enc {
     buf: Vec<u8>,
     lw: LenWidth,
@@ -50,17 +50,17 @@ impl Enc {
     pub fn i64(&mut self, v: i64) {
         self.buf.extend_from_slice(&v.to_le_bytes());
     }
-    /// Byte grezzi senza prefisso (array a taglia fissa).
+    /// Raw bytes without a prefix (fixed-size arrays).
     pub fn raw(&mut self, b: &[u8]) {
         self.buf.extend_from_slice(b);
     }
 
-    /// Prefisso di lunghezza secondo la larghezza scelta.
+    /// Length prefix with the chosen width.
     pub fn len(&mut self, n: usize) -> Result<()> {
         match self.lw {
             LenWidth::U32 => {
                 let v = u32::try_from(n)
-                    .map_err(|_| AxError::FormatLimit("sequenza oltre 4 miliardi di elementi"))?;
+                    .map_err(|_| AxError::FormatLimit("sequence over 4 billion elements"))?;
                 self.u32(v);
             }
             LenWidth::U64 => self.u64(n as u64),
@@ -79,7 +79,7 @@ impl Enc {
     }
 }
 
-/// Lettore su una slice, con controllo dei limiti.
+/// Reader over a slice, with bounds checks.
 pub struct Dec<'a> {
     buf: &'a [u8],
     pos: usize,
@@ -97,7 +97,7 @@ impl<'a> Dec<'a> {
 
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         if n > self.remaining() {
-            return Err(AxError::Decode("dati troncati"));
+            return Err(AxError::Decode("truncated data"));
         }
         let s = &self.buf[self.pos..self.pos + n];
         self.pos += n;
@@ -126,17 +126,17 @@ impl<'a> Dec<'a> {
         Ok(i64::from_le_bytes(self.array()?))
     }
 
-    /// Legge una lunghezza e verifica che `len * min_elem` byte possano
-    /// ancora esistere nel buffer: un input malformato non può far allocare
-    /// più memoria della dimensione dell'input stesso.
+    /// Reads a length and checks that `len * min_elem` bytes can still be in
+    /// the buffer: malformed input cannot make it allocate more memory than
+    /// the size of the input itself.
     pub fn len(&mut self, min_elem: usize) -> Result<usize> {
         let n = match self.lw {
             LenWidth::U32 => self.u32()? as u64,
             LenWidth::U64 => self.u64()?,
         };
-        let n = usize::try_from(n).map_err(|_| AxError::Decode("lunghezza fuori limite"))?;
+        let n = usize::try_from(n).map_err(|_| AxError::Decode("length out of bounds"))?;
         if n.saturating_mul(min_elem.max(1)) > self.remaining() {
-            return Err(AxError::Decode("lunghezza fuori limite"));
+            return Err(AxError::Decode("length out of bounds"));
         }
         Ok(n)
     }
@@ -144,7 +144,7 @@ impl<'a> Dec<'a> {
     pub fn string(&mut self) -> Result<String> {
         let n = self.len(1)?;
         let b = self.take(n)?;
-        String::from_utf8(b.to_vec()).map_err(|_| AxError::Decode("testo non UTF-8"))
+        String::from_utf8(b.to_vec()).map_err(|_| AxError::Decode("text is not UTF-8"))
     }
 
     pub fn u64_vec(&mut self) -> Result<Vec<u64>> {
@@ -152,10 +152,10 @@ impl<'a> Dec<'a> {
         (0..n).map(|_| self.u64()).collect()
     }
 
-    /// Fine della struttura: nessun byte deve avanzare.
+    /// End of the structure: no bytes may be left over.
     pub fn finish(self) -> Result<()> {
         if self.pos != self.buf.len() {
-            return Err(AxError::Decode("byte in eccesso"));
+            return Err(AxError::Decode("trailing bytes"));
         }
         Ok(())
     }
@@ -166,7 +166,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn roundtrip_entrambe_le_larghezze() {
+    fn round_trip_both_widths() {
         for lw in [LenWidth::U32, LenWidth::U64] {
             let mut e = Enc::new(lw);
             e.u8(7);
@@ -175,7 +175,7 @@ mod tests {
             e.u64(u64::MAX);
             e.i64(-42);
             e.raw(&[1, 2, 3]);
-            e.str("perché €").unwrap();
+            e.str("naïve café €").unwrap();
             e.len(2).unwrap();
             e.u64(10);
             e.u64(20);
@@ -188,14 +188,14 @@ mod tests {
             assert_eq!(d.u64().unwrap(), u64::MAX);
             assert_eq!(d.i64().unwrap(), -42);
             assert_eq!(d.array::<3>().unwrap(), [1, 2, 3]);
-            assert_eq!(d.string().unwrap(), "perché €");
+            assert_eq!(d.string().unwrap(), "naïve café €");
             assert_eq!(d.u64_vec().unwrap(), vec![10, 20]);
             d.finish().unwrap();
         }
     }
 
     #[test]
-    fn lunghezza_enorme_rifiutata_senza_allocare() {
+    fn huge_length_rejected_without_allocating() {
         let mut b = u64::MAX.to_le_bytes().to_vec();
         b.extend_from_slice(&[0; 16]);
         let mut d = Dec::new(&b, LenWidth::U64);
@@ -207,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn troncati_eccesso_e_utf8() {
+    fn truncated_trailing_and_utf8() {
         let mut d = Dec::new(&[1, 2], LenWidth::U32);
         assert!(d.u32().is_err());
 

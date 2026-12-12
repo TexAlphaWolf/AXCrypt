@@ -14,6 +14,7 @@ axcrypt/
 │  └─ ARCHITECTURE.md      this file
 └─ crates/
    ├─ core/                library: all the logic (format, crypto, I/O)
+   ├─ i18n/                interface translations (English, Italian)
    ├─ cli/                 command-line binary (axcrypt)
    └─ gui/                 graphical interface (egui/eframe)
 ```
@@ -21,6 +22,12 @@ axcrypt/
 The **core** knows nothing about the CLI or the GUI: it exposes a clean API that
 both front ends reuse. Keeping a secure core separate from the interface is
 what makes the design robust, not hand-obfuscated code.
+
+The **i18n** crate holds every message the CLI and the GUI show, in English
+(default) and Italian, plus the translation of core errors. The language
+follows the system locale unless the user picks one (`--lang` in the CLI,
+Settings in the GUI). The core stays language-neutral: its own error texts
+are English diagnostics.
 
 ## Core modules
 

@@ -1,9 +1,9 @@
-//! Test del formato v4 e della compatibilità con la v3.
+//! Tests for format v4 and for compatibility with v3.
 //!
-//! La fixture `tests/fixtures/v3_sample_axc.bin` è un archivio **vero**
-//! creato dalla 0.5.2 (ultima versione con bincode); `v2_sample_rec.bin` è il
-//! suo recovery record. I contenuti sorgente si rigenerano qui in modo
-//! deterministico per confrontarli byte per byte.
+//! The fixture `tests/fixtures/v3_sample_axc.bin` is a **real** archive
+//! created by 0.5.2 (the last version with bincode); `v2_sample_rec.bin` is
+//! its recovery record. The source contents are regenerated here
+//! deterministically to compare them byte for byte.
 //!
 //! `tests/fixtures/v4_sample_axc.bin` is a real v4 archive created and signed
 //! by v1.1.1 (ed25519-dalek 2.2) with a fixed identity seed. It guards the
@@ -46,17 +46,18 @@ fn fixture_pubkey() -> [u8; 32] {
     k
 }
 
-/// Contenuti attesi della fixture v3 (stessa ricetta del generatore).
+/// Expected contents of the v3 fixture (same recipe as its generator).
+/// The names and texts are part of the fixture and must not change.
 fn v3_expected() -> Vec<(&'static str, Vec<u8>)> {
-    let testo = "riga v3 ripetuta ".repeat(20000).into_bytes();
+    let text = "riga v3 ripetuta ".repeat(20000).into_bytes();
     let mut bin = vec![0u8; 100_000];
     blake3::Hasher::new()
         .update(b"axcrypt-fixture-v3")
         .finalize_xof()
         .fill(&mut bin);
     vec![
-        ("testo.txt", testo.clone()),
-        ("dup.txt", testo),
+        ("testo.txt", text.clone()),
+        ("dup.txt", text),
         ("dati.bin", bin),
         ("vuoto.dat", Vec::new()),
         ("sub/nota.txt", "nota àèìòù €".as_bytes().to_vec()),
@@ -73,11 +74,11 @@ fn check_v3_extract(archive: &Path, sec: &Secret) {
 }
 
 // ---------------------------------------------------------------------
-// Compatibilità v3
+// v3 compatibility
 // ---------------------------------------------------------------------
 
 #[test]
-fn v3_fixture_si_legge_e_si_estrae() {
+fn v3_fixture_reads_and_extracts() {
     let a = fixture("v3_sample_axc.bin");
     let core = verify_signature_file(&a, Some(&fixture_pubkey())).unwrap();
     assert_eq!(core.format_version, FORMAT_V3);
@@ -88,14 +89,14 @@ fn v3_fixture_si_legge_e_si_estrae() {
     assert!(info.index.entries.iter().all(|e| e.mtime.is_none()));
     assert_eq!(info.index.entries[4].path, "sub/nota.txt");
     assert_eq!(info.slots_used, 1);
-    // testo e dup condividono i blocchi (dedup)
+    // text and dup share their blocks (dedup)
     assert_eq!(info.index.entries[0].chunks, info.index.entries[1].chunks);
 
     check_v3_extract(&a, &v3_secret());
 }
 
 #[test]
-fn v3_password_errata_rifiutata() {
+fn v3_wrong_password_rejected() {
     let a = fixture("v3_sample_axc.bin");
     let bad = Secret::new(b"sbagliata".to_vec(), Some(vec![7u8; 32]));
     assert!(matches!(
@@ -107,29 +108,29 @@ fn v3_password_errata_rifiutata() {
 }
 
 #[test]
-fn v3_gestione_chiavi_resta_v3_e_firmato() {
+fn v3_key_management_keeps_v3_and_signature() {
     let dir = tmpdir();
     let a = dir.join("copia_v3.axc");
     fs::copy(fixture("v3_sample_axc.bin"), &a).unwrap();
     let fast = ArgonParams::fast();
 
-    let nuova = Secret::new(b"nuova-password".to_vec(), Some(vec![7u8; 32]));
-    changepw(&a, &v3_secret(), &nuova, &fast).unwrap();
+    let new_secret = Secret::new(b"new-password".to_vec(), Some(vec![7u8; 32]));
+    changepw(&a, &v3_secret(), &new_secret, &fast).unwrap();
     assert!(read_index_file(&a, &v3_secret(), None).is_err());
 
     let extra = Secret::new(b"seconda".to_vec(), None);
-    addkey(&a, &nuova, &extra, &fast).unwrap();
+    addkey(&a, &new_secret, &extra, &fast).unwrap();
     assert_eq!(read_index_file(&a, &extra, None).unwrap().slots_used, 2);
-    rmkey(&a, &extra, &nuova).unwrap();
+    rmkey(&a, &extra, &new_secret).unwrap();
 
-    // resta un archivio v3, firma ancora valida, dati intatti
+    // still a v3 archive, signature still valid, data intact
     assert_eq!(&fs::read(&a).unwrap()[..8], &format::MAGIC_V3);
     verify_signature_file(&a, Some(&fixture_pubkey())).unwrap();
     check_v3_extract(&a, &extra);
 }
 
 #[test]
-fn rec_v2_esistente_ripara_archivio_v3() {
+fn existing_rec_v2_repairs_v3_archive() {
     let dir = tmpdir();
     let a = dir.join("danneggiato.axc");
     let orig = fs::read(fixture("v3_sample_axc.bin")).unwrap();
@@ -145,11 +146,11 @@ fn rec_v2_esistente_ripara_archivio_v3() {
 }
 
 #[test]
-fn protect_produce_lo_stesso_rec_di_prima() {
-    // Il .rec è deterministico: rigenerarlo senza bincode deve dare byte
-    // identici a quello creato con bincode dalla 0.5.2.
+fn protect_produces_the_same_rec_as_before() {
+    // The .rec is deterministic: regenerating it without bincode must give
+    // the same bytes as the one created with bincode by 0.5.2.
     let dir = tmpdir();
-    let rec = dir.join("nuovo.rec");
+    let rec = dir.join("new.rec");
     protect(&fixture("v3_sample_axc.bin"), &rec, 10).unwrap();
     assert_eq!(
         fs::read(&rec).unwrap(),
@@ -158,13 +159,13 @@ fn protect_produce_lo_stesso_rec_di_prima() {
 }
 
 // ---------------------------------------------------------------------
-// Formato v4
+// Format v4
 // ---------------------------------------------------------------------
 
-/// (percorso relativo, contenuto, data di modifica)
+/// (relative path, contents, modification time)
 type Item = (String, Vec<u8>, FileTime);
 
-/// Crea un piccolo archivio v4 con date di modifica note.
+/// Creates a small v4 archive with known modification times.
 fn pack_v4(dir: &Path) -> (PathBuf, Secret, [u8; 32], Vec<Item>) {
     let src = dir.join("src");
     fs::create_dir_all(src.join("a/b")).unwrap();
@@ -172,8 +173,8 @@ fn pack_v4(dir: &Path) -> (PathBuf, Secret, [u8; 32], Vec<Item>) {
     rand::rngs::OsRng.fill_bytes(&mut rnd);
     let items: Vec<Item> = vec![
         (
-            "uno.txt".into(),
-            "ciao v4 ".repeat(5000).into_bytes(),
+            "one.txt".into(),
+            "hello v4 ".repeat(5000).into_bytes(),
             FileTime {
                 secs: 981_173_106, // 2001-02-03
                 nanos: 0,
@@ -188,7 +189,7 @@ fn pack_v4(dir: &Path) -> (PathBuf, Secret, [u8; 32], Vec<Item>) {
             },
         ),
         (
-            "a/vuoto".into(),
+            "a/empty".into(),
             Vec::new(),
             FileTime {
                 secs: 1_234_567_890,
@@ -210,13 +211,13 @@ fn pack_v4(dir: &Path) -> (PathBuf, Secret, [u8; 32], Vec<Item>) {
     }
     let sec = Secret::new(b"pw-v4".to_vec(), Some(make_keyfile(32)));
     let sk = identity::generate();
-    let a = dir.join("nuovo.axc");
+    let a = dir.join("new.axc");
     pack_to_file(&inputs, &a, &sec, &sk, 3, &ArgonParams::fast()).unwrap();
     (a, sec, sk.verifying_key().to_bytes(), items)
 }
 
 #[test]
-fn v4_magic_versione_e_date_di_modifica() {
+fn v4_magic_version_and_modification_times() {
     let dir = tmpdir();
     let (a, sec, pk, items) = pack_v4(&dir);
     assert_eq!(&fs::read(&a).unwrap()[..8], b"AXCRYPT4");
@@ -235,16 +236,16 @@ fn v4_magic_versione_e_date_di_modifica() {
         assert_eq!(&fs::read(&p).unwrap(), data);
         let got = fs::metadata(&p).unwrap().modified().unwrap();
         let want = t.to_system().unwrap();
-        // tolleranza per filesystem a risoluzione grossolana
+        // tolerance for filesystems with coarse resolution
         let diff = got.duration_since(want).unwrap_or_else(|e| e.duration());
         assert!(diff < Duration::from_secs(2), "{rel}: {diff:?}");
     }
 }
 
-// Nanosecondi multipli di 100: SystemTime su Windows ha risoluzione 100 ns
-// (su Linux 1 ns). Valori multipli di 100 sono esatti su entrambi.
+// Nanoseconds that are multiples of 100: SystemTime on Windows has a 100 ns
+// resolution (1 ns on Linux). Multiples of 100 are exact on both.
 #[test]
-fn filetime_prima_e_dopo_il_1970() {
+fn filetime_before_and_after_1970() {
     for (secs, nanos) in [
         (0, 0),
         (1, 500),
@@ -272,11 +273,11 @@ fn filetime_prima_e_dopo_il_1970() {
 }
 
 #[test]
-fn indice_v4_piu_piccolo_del_v3() {
-    // stessa struttura: v4 (u32 + zstd) contro layout v3 (u64, non compresso)
+fn v4_index_smaller_than_v3() {
+    // same structure: v4 (u32 + zstd) versus the v3 layout (u64, uncompressed)
     let entries: Vec<format::FileEntry> = (0..500)
         .map(|i| format::FileEntry {
-            path: format!("cartella/sottocartella/documento_{i:04}.txt"),
+            path: format!("folder/subfolder/document_{i:04}.txt"),
             size: 1000 + i,
             mode: 0o644,
             mtime: None,
@@ -306,15 +307,15 @@ fn indice_v4_piu_piccolo_del_v3() {
 }
 
 // ---------------------------------------------------------------------
-// Robustezza: qualunque modifica o troncamento deve dare un errore pulito
+// Robustness: any change or truncation must give a clean error
 // ---------------------------------------------------------------------
 
-fn tutte_le_letture_falliscono(a: &Path, sec: &Secret, pk: &[u8; 32], out: &Path) -> bool {
+fn all_reads_fail(a: &Path, sec: &Secret, pk: &[u8; 32], out: &Path) -> bool {
     read_index_file(a, sec, Some(pk)).is_err() && unpack_file(a, sec, Some(pk), out).is_err()
 }
 
 #[test]
-fn ogni_byte_alterato_viene_rilevato() {
+fn every_altered_byte_is_detected() {
     let dir = tmpdir();
     let (a, sec, pk, _) = pack_v4(&dir);
     let orig = fs::read(&a).unwrap();
@@ -322,7 +323,7 @@ fn ogni_byte_alterato_viene_rilevato() {
     let out = dir.join("out");
     let mut rng = rand::rngs::OsRng;
 
-    // Posizioni: inizio/fine di ogni zona + campioni casuali su tutto il file.
+    // Positions: start/end of every zone + random samples across the whole file.
     let n = orig.len();
     let mut pos: Vec<usize> = (0..140).chain(n - 140..n).collect();
     pos.extend((0..250).map(|_| rng.gen_range(0..n)));
@@ -331,14 +332,14 @@ fn ogni_byte_alterato_viene_rilevato() {
         b[p] ^= 1 << rng.gen_range(0..8);
         fs::write(&probe, &b).unwrap();
         assert!(
-            tutte_le_letture_falliscono(&probe, &sec, &pk, &out),
-            "modifica al byte {p} non rilevata"
+            all_reads_fail(&probe, &sec, &pk, &out),
+            "change at byte {p} not detected"
         );
     }
 }
 
 #[test]
-fn ogni_troncamento_viene_rilevato() {
+fn every_truncation_is_detected() {
     let dir = tmpdir();
     let (a, sec, pk, _) = pack_v4(&dir);
     let orig = fs::read(&a).unwrap();
@@ -350,14 +351,14 @@ fn ogni_troncamento_viene_rilevato() {
     for l in lens {
         fs::write(&probe, &orig[..l]).unwrap();
         assert!(
-            tutte_le_letture_falliscono(&probe, &sec, &pk, &out),
-            "troncamento a {l} byte non rilevato"
+            all_reads_fail(&probe, &sec, &pk, &out),
+            "truncation to {l} bytes not detected"
         );
     }
 }
 
 #[test]
-fn header_e_footer_malformati_non_allocano_ne_vanno_in_panico() {
+fn malformed_header_and_footer_neither_allocate_nor_panic() {
     let dir = tmpdir();
     let (a, sec, pk, _) = pack_v4(&dir);
     let orig = fs::read(&a).unwrap();
@@ -365,20 +366,20 @@ fn header_e_footer_malformati_non_allocano_ne_vanno_in_panico() {
     let out = dir.join("out");
     let n = orig.len();
 
-    let casi: Vec<(usize, [u8; 4])> = vec![
-        (8, u32::MAX.to_le_bytes()),          // lunghezza header enorme
-        (8, 0u32.to_le_bytes()),              // lunghezza header nulla
-        (n - 64 - 8, u32::MAX.to_le_bytes()), // lunghezza footer enorme
+    let cases: Vec<(usize, [u8; 4])> = vec![
+        (8, u32::MAX.to_le_bytes()),          // huge header length
+        (8, 0u32.to_le_bytes()),              // zero header length
+        (n - 64 - 8, u32::MAX.to_le_bytes()), // huge footer length
         (n - 64 - 8, 0u32.to_le_bytes()),
     ];
-    for (off, val) in casi {
+    for (off, val) in cases {
         let mut b = orig.clone();
         b[off..off + 4].copy_from_slice(&val);
         fs::write(&probe, &b).unwrap();
-        assert!(tutte_le_letture_falliscono(&probe, &sec, &pk, &out));
+        assert!(all_reads_fail(&probe, &sec, &pk, &out));
     }
 
-    // magic di una versione futura
+    // magic of a future version
     let mut b = orig.clone();
     b[..8].copy_from_slice(b"AXCRYPT5");
     fs::write(&probe, &b).unwrap();
@@ -387,7 +388,7 @@ fn header_e_footer_malformati_non_allocano_ne_vanno_in_panico() {
         Err(AxError::BadMagic)
     ));
 
-    // magic v3 su un corpo v4 (versione incoerente)
+    // v3 magic on a v4 body (inconsistent version)
     let mut b = orig;
     b[..8].copy_from_slice(&format::MAGIC_V3);
     fs::write(&probe, &b).unwrap();
@@ -398,18 +399,18 @@ fn header_e_footer_malformati_non_allocano_ne_vanno_in_panico() {
 }
 
 #[test]
-fn indice_malformato_rifiutato_dal_decoder() {
-    // il decoder dell'indice da solo (dopo la decifratura) su dati casuali
+fn malformed_index_rejected_by_decoder() {
+    // the index decoder on its own (after decryption) on random data
     let mut rng = rand::rngs::OsRng;
     for _ in 0..2000 {
         let len = rng.gen_range(0..200);
         let mut b = vec![0u8; len];
         rng.fill_bytes(&mut b);
         for v in [FORMAT_V3, FORMAT_VERSION] {
-            let _ = format::IndexPlaintext::decode(&b, v); // non deve andare in panico
+            let _ = format::IndexPlaintext::decode(&b, v); // must not panic
         }
     }
-    // lunghezza dichiarata enorme con pochi byte
+    // huge declared length with few bytes
     let mut b = vec![compress::RAW];
     b.extend_from_slice(&u32::MAX.to_le_bytes());
     assert!(format::IndexPlaintext::decode(&b, FORMAT_VERSION).is_err());
@@ -417,20 +418,20 @@ fn indice_malformato_rifiutato_dal_decoder() {
 }
 
 #[test]
-fn parametri_argon_alterati_non_esauriscono_la_memoria() {
-    // Slot 0 inizia subito dopo l'header: [used u8][mem_kib u32][iters u32][lanes u8]...
+fn altered_argon_parameters_do_not_exhaust_memory() {
+    // Slot 0 starts right after the header: [used u8][mem_kib u32][iters u32][lanes u8]...
     let dir = tmpdir();
     let (a, sec, pk, _) = pack_v4(&dir);
     let orig = fs::read(&a).unwrap();
     let slot0 = 8 + 4 + format::HEADER_BODY_LEN;
     let probe = dir.join("probe.axc");
-    let casi: [(usize, &[u8]); 4] = [
-        (slot0 + 1, &u32::MAX.to_le_bytes()), // ~4 TiB di RAM
-        (slot0 + 5, &u32::MAX.to_le_bytes()), // 4 miliardi di iterazioni
-        (slot0 + 9, &[0]),                    // 0 lane
-        (slot0 + 9, &[255]),                  // 255 lane
+    let cases: [(usize, &[u8]); 4] = [
+        (slot0 + 1, &u32::MAX.to_le_bytes()), // ~4 TiB of RAM
+        (slot0 + 5, &u32::MAX.to_le_bytes()), // 4 billion iterations
+        (slot0 + 9, &[0]),                    // 0 lanes
+        (slot0 + 9, &[255]),                  // 255 lanes
     ];
-    for (off, val) in casi {
+    for (off, val) in cases {
         let mut b = orig.clone();
         b[off..off + val.len()].copy_from_slice(val);
         fs::write(&probe, &b).unwrap();
@@ -441,15 +442,15 @@ fn parametri_argon_alterati_non_esauriscono_la_memoria() {
         ));
         assert!(t.elapsed() < Duration::from_secs(5));
     }
-    // e non si possono nemmeno creare slot fuori limite
-    let troppo = ArgonParams {
+    // and out-of-bounds slots cannot even be created
+    let too_heavy = ArgonParams {
         mem_kib: format::MAX_ARGON_MEM_KIB + 1,
         iters: 1,
         lanes: 1,
     };
     let other = Secret::new(b"x".to_vec(), None);
     assert!(matches!(
-        addkey(&a, &sec, &other, &troppo),
+        addkey(&a, &sec, &other, &too_heavy),
         Err(AxError::Kdf(_))
     ));
 }
@@ -477,6 +478,7 @@ fn unhex<const N: usize>(s: &str) -> [u8; N] {
 }
 
 /// Expected contents of the v1.1.1 fixture (same recipe as its generator).
+/// The texts are part of the fixture and must not change.
 fn v111_expected() -> Vec<(&'static str, Vec<u8>, FileTime)> {
     let mut blob = vec![0u8; 120_000];
     blake3::Hasher::new()

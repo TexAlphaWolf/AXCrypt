@@ -4,9 +4,9 @@
 
 | Version | Supported |
 |---------|-----------|
-| 1.1.x   | ✅         |
-| 1.0.x   | ⚠️ critical fixes only |
-| < 1.0   | ❌         |
+| 1.2.x   | ✅         |
+| 1.1.x   | ⚠️ critical fixes only |
+| < 1.1   | ❌         |
 
 ## Reporting a vulnerability
 

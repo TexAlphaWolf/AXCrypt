@@ -1,9 +1,9 @@
-//! Derivazione delle chiavi per il formato v2 (cifratura a busta).
+//! Key derivation for format v2 (envelope encryption).
 //!
-//! - La chiave master dei dati (MFK) è casuale, non deriva dalla password.
-//! - La password+keyfile derivano una KEK (key-encryption-key) che "avvolge"
-//!   la MFK in uno slot (vedi `keyslot.rs`).
-//! - Dalla MFK si derivano le sottochiavi che cifrano dati e indice.
+//! - The master data key (MFK) is random and is not derived from the password.
+//! - Password + keyfile derive a KEK (key-encryption key) that "wraps" the
+//!   MFK in a slot (see `keyslot.rs`).
+//! - The subkeys that encrypt data and index are derived from the MFK.
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use rand::RngCore;
@@ -11,14 +11,14 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::error::{AxError, Result};
 
-/// Sottochiavi dei dati, derivate dalla MFK. Azzerate al drop.
+/// Data subkeys, derived from the MFK. Wiped on drop.
 #[derive(ZeroizeOnDrop)]
 pub struct DerivedKeys {
     pub data_key: [u8; 32],
     pub index_key: [u8; 32],
 }
 
-/// Segreto dell'utente: password + eventuale keyfile. Azzerato al drop.
+/// User secret: password + optional keyfile. Wiped on drop.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct Secret {
     pub(crate) password: Vec<u8>,
@@ -38,14 +38,14 @@ impl Secret {
     }
 }
 
-/// Genera una chiave master casuale (MFK) da 32 byte.
+/// Generates a random 32-byte master key (MFK).
 pub fn random_mfk() -> [u8; 32] {
     let mut k = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut k);
     k
 }
 
-/// Deriva la KEK dello slot: Argon2id(password) combinato col keyfile.
+/// Derives the slot KEK: Argon2id(password) combined with the keyfile.
 ///
 /// `pw_key = Argon2id(password, salt, params)`
 /// `kek    = keyfile ? BLAKE3::keyed_hash(pw_key, keyfile) : pw_key`
@@ -57,7 +57,7 @@ pub fn derive_kek(
     salt: &[u8; 16],
 ) -> Result<[u8; 32]> {
     if !crate::format::argon_params_ok(mem_kib, iters, lanes) {
-        return Err(AxError::Kdf("parametri Argon2id fuori dai limiti".into()));
+        return Err(AxError::Kdf("Argon2id parameters out of bounds".into()));
     }
     let params = Params::new(mem_kib, iters, lanes as u32, Some(32))
         .map_err(|e| AxError::Kdf(e.to_string()))?;
@@ -76,7 +76,7 @@ pub fn derive_kek(
     Ok(kek)
 }
 
-/// Deriva le sottochiavi dei dati dalla MFK.
+/// Derives the data subkeys from the MFK.
 pub fn derive_data_keys(mfk: &[u8; 32]) -> DerivedKeys {
     DerivedKeys {
         data_key: blake3::derive_key("axcrypt v3 data key", mfk),

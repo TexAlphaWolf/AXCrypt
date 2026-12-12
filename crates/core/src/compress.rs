@@ -1,20 +1,20 @@
-//! Compressione dei blocchi con zstd e fallback "grezzo" per dati
-//! incomprimibili (già compressi/cifrati): così un blocco non viene mai
-//! gonfiato.
+//! Block compression with zstd and a "raw" fallback for incompressible
+//! data (already compressed or encrypted), so a block is never made
+//! larger.
 
 use std::io::Cursor;
 
 use crate::error::Result;
 
-/// Flag che precede il payload compresso di un blocco.
+/// Flag that precedes the compressed payload of a block.
 pub const RAW: u8 = 0x00;
 pub const ZSTD: u8 = 0x01;
 
-/// Livello di compressione zstd di default (buon compromesso).
+/// Default zstd compression level (a good trade-off).
 pub const DEFAULT_LEVEL: i32 = 9;
 
-/// Comprime un blocco. Restituisce `[flag] || payload`, scegliendo RAW se la
-/// compressione non riduce la dimensione.
+/// Compresses a block. Returns `[flag] || payload`, choosing RAW when
+/// compression does not reduce the size.
 pub fn compress_block(data: &[u8], level: i32) -> Result<Vec<u8>> {
     let compressed = zstd::encode_all(Cursor::new(data), level)?;
     if compressed.len() + 1 < data.len() {
@@ -30,7 +30,7 @@ pub fn compress_block(data: &[u8], level: i32) -> Result<Vec<u8>> {
     }
 }
 
-/// Inverte `compress_block`: legge il flag e decomprime se necessario.
+/// Reverses `compress_block`: reads the flag and decompresses if needed.
 pub fn decompress_block(blob: &[u8]) -> Result<Vec<u8>> {
     if blob.is_empty() {
         return Ok(Vec::new());
@@ -38,6 +38,6 @@ pub fn decompress_block(blob: &[u8]) -> Result<Vec<u8>> {
     let (flag, payload) = (blob[0], &blob[1..]);
     match flag {
         ZSTD => Ok(zstd::decode_all(Cursor::new(payload))?),
-        _ => Ok(payload.to_vec()), // RAW o sconosciuto trattato come grezzo
+        _ => Ok(payload.to_vec()), // RAW or unknown: treated as raw
     }
 }

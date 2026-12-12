@@ -1,5 +1,5 @@
-// Misura memoria: pack a streaming con Argon LEGGERO (per isolare il percorso
-// dati). Uso: bench_mem <input_dir> <output.axc>
+// Memory measurement: streaming pack with LIGHT Argon parameters (to isolate
+// the data path). Usage: bench_mem <input_dir> <output.axc>
 use axcrypt_core as ax;
 use std::path::PathBuf;
 
@@ -33,4 +33,4 @@ fn main() {
     }
 }
 
-// (nota: VmHWM = picco di RAM residente del processo)
+// (note: VmHWM = peak resident memory of the process)

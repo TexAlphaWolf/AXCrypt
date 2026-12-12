@@ -1,18 +1,18 @@
-//! Recovery record: parità Reed-Solomon in un file sidecar `.rec`.
+//! Recovery record: Reed-Solomon parity in a `.rec` sidecar file.
 //!
-//! Idea (come i recovery record di RAR / PAR2): l'archivio viene diviso in
-//! `data_count` blocchi; si calcolano `parity_count` blocchi di parità e, per
-//! ogni blocco, un hash breve. Se alcuni blocchi dell'archivio si danneggiano,
-//! `repair` li individua confrontando gli hash (trattandoli come "cancellati")
-//! e li ricostruisce dalla parità, finché i blocchi dati danneggiati sono al
-//! massimo quanti i blocchi di parità rimasti integri.
+//! Idea (like RAR / PAR2 recovery records): the archive is split into
+//! `data_count` blocks; `parity_count` parity blocks are computed, plus a
+//! short hash for each block. If some archive blocks get damaged, `repair`
+//! finds them by comparing the hashes (treating them as "erased") and
+//! rebuilds them from the parity, as long as the damaged data blocks are no
+//! more than the parity blocks that are still intact.
 //!
-//! Il file `.rec` è separato: l'archivio resta intatto (firma valida).
-//! Libreria: `reed-solomon-simd` (codifica Reed-Solomon in GF(2^16), O(n log n)).
-//! Formato `.rec` v2: i `.rec` v1 (vecchia libreria) vanno rigenerati con
-//! `protect`. I metadati usano lunghezze `u64` (layout invariato dalla 0.5.1,
-//! oggi codificato a mano in `codec.rs`), quindi i `.rec` v2 esistenti restano
-//! validi.
+//! The `.rec` file is separate: the archive stays untouched (valid signature).
+//! Library: `reed-solomon-simd` (Reed-Solomon coding over GF(2^16), O(n log n)).
+//! `.rec` format v2: v1 `.rec` files (old library) must be regenerated with
+//! `protect`. The metadata uses `u64` lengths (layout unchanged since 0.5.1,
+//! now hand-encoded in `codec.rs`), so existing v2 `.rec` files stay
+//! valid.
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -22,8 +22,8 @@ use crate::codec::{Dec, Enc, LenWidth};
 use crate::error::{AxError, Result};
 
 const REC_MAGIC: [u8; 8] = *b"AXCREC2\0";
-/// Numero massimo di blocchi dati: più blocchi = danni sparsi più economici
-/// da riparare (ogni blocco danneggiato consuma un blocco di parità).
+/// Maximum number of data blocks: more blocks = scattered damage is cheaper
+/// to repair (each damaged block uses up one parity block).
 const MAX_DATA: usize = 1024;
 
 struct RecMeta {
@@ -79,7 +79,7 @@ impl RecMeta {
     }
 }
 
-/// Esito della creazione del recovery record.
+/// Result of creating the recovery record.
 pub struct RecoveryStats {
     pub data_count: usize,
     pub parity_count: usize,
@@ -87,9 +87,9 @@ pub struct RecoveryStats {
     pub overhead_bytes: u64,
 }
 
-/// Esito di una riparazione.
+/// Result of a repair.
 pub struct RepairReport {
-    /// Numero di blocchi dati ricostruiti (0 = archivio già integro).
+    /// Number of data blocks rebuilt (0 = archive already intact).
     pub repaired: usize,
     pub already_ok: bool,
     pub data_count: usize,
@@ -107,12 +107,12 @@ fn rs_err(e: impl std::fmt::Display) -> AxError {
     AxError::RecoveryParams(e.to_string())
 }
 
-/// Sceglie (data_count, parity_count, block_size) per una certa ridondanza %.
-/// La dimensione dei blocchi è pari (vincolo della libreria Reed-Solomon).
+/// Chooses (data_count, parity_count, block_size) for a redundancy percentage.
+/// The block size is even (a constraint of the Reed-Solomon library).
 fn choose_params(len: usize, redundancy_pct: u32) -> Result<(usize, usize, usize)> {
     if redundancy_pct == 0 || redundancy_pct > 100 {
         return Err(AxError::RecoveryParams(
-            "ridondanza deve essere tra 1 e 100".into(),
+            "redundancy must be between 1 and 100".into(),
         ));
     }
     let len = len.max(1);
@@ -122,14 +122,14 @@ fn choose_params(len: usize, redundancy_pct: u32) -> Result<(usize, usize, usize
     Ok((data_count, parity_count, block_size))
 }
 
-/// Crea il file di recupero `.rec` per `archive`.
+/// Creates the `.rec` recovery file for `archive`.
 pub fn protect(archive: &Path, rec_out: &Path, redundancy_pct: u32) -> Result<RecoveryStats> {
     let mut data = fs::read(archive)?;
     let orig_len = data.len() as u64;
     let archive_hash = *blake3::hash(&data).as_bytes();
 
     let (data_count, parity_count, block_size) = choose_params(data.len(), redundancy_pct)?;
-    data.resize(data_count * block_size, 0); // padding a multiplo di block_size
+    data.resize(data_count * block_size, 0); // pad to a multiple of block_size
 
     let parity = reed_solomon_simd::encode(data_count, parity_count, data.chunks(block_size))
         .map_err(rs_err)?;
@@ -187,8 +187,8 @@ fn read_rec(path: &Path) -> Result<(RecMeta, Vec<u8>)> {
     Ok((meta, parity))
 }
 
-/// Verifica/ripara `archive` usando il file `.rec`, scrivendo il risultato in
-/// `out`. Se l'archivio è già integro, non scrive nulla e lo segnala.
+/// Checks/repairs `archive` using the `.rec` file and writes the result to
+/// `out`. If the archive is already intact, it writes nothing and says so.
 pub fn repair(archive: &Path, rec: &Path, out: &Path) -> Result<RepairReport> {
     let (meta, parity_bytes) = read_rec(rec)?;
     let bs = meta.block_size as usize;
@@ -198,7 +198,7 @@ pub fn repair(archive: &Path, rec: &Path, out: &Path) -> Result<RepairReport> {
     let mut data = fs::read(archive)?;
     data.resize(dc * bs, 0);
 
-    // integrità rapida: se l'hash combacia, già a posto
+    // quick integrity check: if the hash matches, it is already fine
     let trimmed_len = (meta.orig_len as usize).min(data.len());
     if *blake3::hash(&data[..trimmed_len]).as_bytes() == meta.archive_hash {
         return Ok(RepairReport {
@@ -209,7 +209,7 @@ pub fn repair(archive: &Path, rec: &Path, out: &Path) -> Result<RepairReport> {
         });
     }
 
-    // blocchi dati integri / danneggiati (hash non combaciante = "cancellato")
+    // intact / damaged data blocks (hash mismatch = "erased")
     let mut originals: Vec<(usize, &[u8])> = Vec::with_capacity(dc);
     let mut damaged: Vec<usize> = Vec::new();
     for (i, (blk, h)) in data.chunks(bs).zip(&meta.data_hashes).enumerate() {
@@ -219,7 +219,7 @@ pub fn repair(archive: &Path, rec: &Path, out: &Path) -> Result<RepairReport> {
             damaged.push(i);
         }
     }
-    // blocchi di parità integri
+    // intact parity blocks
     let recovery: Vec<(usize, &[u8])> = parity_bytes
         .chunks(bs)
         .zip(&meta.parity_hashes)
@@ -229,7 +229,7 @@ pub fn repair(archive: &Path, rec: &Path, out: &Path) -> Result<RepairReport> {
         .collect();
 
     if damaged.is_empty() {
-        // tutti i blocchi combaciano ma l'hash globale no: .rec di un altro archivio
+        // every block matches but the global hash does not: .rec of another archive
         return Err(AxError::RecoveryMismatch);
     }
     if damaged.len() > recovery.len() {

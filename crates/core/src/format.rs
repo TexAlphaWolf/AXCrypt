@@ -1,12 +1,12 @@
-//! Costanti del formato, header "core" (immutabile), footer e indice.
+//! Format constants, "core" header (immutable), footer and index.
 //!
-//! Cifratura a busta: una chiave master casuale (MFK) cifra i dati; la MFK è
-//! avvolta in una **regione keyslot** riscrivibile (vedi `keyslot.rs`), così
-//! cambiare password/keyfile non richiede di ricifrare i dati.
+//! Envelope encryption: a random master key (MFK) encrypts the data; the MFK
+//! is wrapped in a rewritable **keyslot region** (see `keyslot.rs`), so
+//! changing the password/keyfile does not require re-encrypting the data.
 //!
-//! Versioni: si scrive sempre la **v4**; la **v3** resta leggibile (e le
-//! operazioni sulle chiavi funzionano anche su archivi v3). La codifica è in
-//! `codec.rs`. Vedi `docs/FORMAT_SPEC.md`.
+//! Versions: **v4** is always written; **v3** stays readable (and key
+//! operations also work on v3 archives). The encoding lives in
+//! `codec.rs`. See `docs/FORMAT_SPEC.md`.
 
 use std::io::{Read, Write};
 
@@ -15,19 +15,19 @@ use crate::compress;
 use crate::error::{AxError, Result};
 use crate::keyslot::SLOT_REGION_LEN;
 
-/// Magic iniziale del formato corrente (v4).
+/// Leading magic of the current format (v4).
 pub const MAGIC: [u8; 8] = *b"AXCRYPT4";
-/// Magic del formato v3 (solo lettura).
+/// Magic of format v3 (read only).
 pub const MAGIC_V3: [u8; 8] = *b"AXCRYPT3";
-/// Versione del formato che viene scritta.
+/// Format version that is written.
 pub const FORMAT_VERSION: u16 = 4;
-/// Versione precedente, ancora leggibile.
+/// Previous version, still readable.
 pub const FORMAT_V3: u16 = 3;
-/// Lunghezza fissa del corpo dell'header (uguale in v3 e v4).
+/// Fixed length of the header body (same in v3 and v4).
 pub const HEADER_BODY_LEN: usize = 85;
-/// Lunghezza fissa del corpo del footer (uguale in v3 e v4).
+/// Fixed length of the footer body (same in v3 and v4).
 pub const FOOTER_BODY_LEN: usize = 40;
-/// Magic del footer.
+/// Footer magic.
 pub const FOOTER_MAGIC: [u8; 4] = *b"AXCF";
 
 pub const AEAD_XCHACHA20POLY1305: u8 = 1;
@@ -35,39 +35,39 @@ pub const COMPRESS_ZSTD: u8 = 1;
 pub const KDF_ARGON2ID: u8 = 1;
 
 pub mod flags {
-    /// Almeno uno slot richiede un keyfile.
+    /// At least one slot requires a keyfile.
     pub const KEYFILE_REQUIRED: u32 = 1 << 0;
     pub const SIGNED: u32 = 1 << 1;
 }
 
-/// Parametri di chunking (FastCDC), in byte.
+/// Chunking parameters (FastCDC), in bytes.
 pub const CDC_MIN: u32 = 16 * 1024;
 pub const CDC_AVG: u32 = 64 * 1024;
 pub const CDC_MAX: u32 = 256 * 1024;
 
-/// Parametri Argon2id di default.
+/// Default Argon2id parameters.
 pub const ARGON_MEM_KIB: u32 = 1_048_576; // 1 GiB
 pub const ARGON_ITERS: u32 = 3;
 pub const ARGON_LANES: u8 = 4;
 
-/// Limiti massimi accettati per i parametri Argon2id di uno slot.
+/// Upper limits accepted for the Argon2id parameters of a slot.
 ///
-/// I parametri sono scritti in chiaro nello slot e non si possono autenticare
-/// prima di aver eseguito il KDF: senza limiti, un bit alterato (danno o
-/// manomissione) potrebbe chiedere decine di GiB di RAM o miliardi di
-/// iterazioni. Ampiamente sopra il profilo `strong` (1 GiB, 3 iter, 4 lane).
+/// The parameters are stored in clear in the slot and cannot be
+/// authenticated before the KDF has run: without limits, a flipped bit
+/// (damage or tampering) could ask for tens of GiB of RAM or billions of
+/// iterations. Well above the `strong` profile (1 GiB, 3 iterations, 4 lanes).
 pub const MAX_ARGON_MEM_KIB: u32 = 4 * 1024 * 1024; // 4 GiB
 pub const MAX_ARGON_ITERS: u32 = 32;
 pub const MAX_ARGON_LANES: u8 = 16;
 
-/// `true` se i parametri sono dentro i limiti accettati.
+/// `true` if the parameters are within the accepted limits.
 pub fn argon_params_ok(mem_kib: u32, iters: u32, lanes: u8) -> bool {
     mem_kib <= MAX_ARGON_MEM_KIB
         && (1..=MAX_ARGON_ITERS).contains(&iters)
         && (1..=MAX_ARGON_LANES).contains(&lanes)
 }
 
-/// Parametri Argon2id usati per avvolgere la MFK in uno slot.
+/// Argon2id parameters used to wrap the MFK in a slot.
 #[derive(Clone, Copy, Debug)]
 pub struct ArgonParams {
     pub mem_kib: u32,
@@ -76,7 +76,7 @@ pub struct ArgonParams {
 }
 
 impl ArgonParams {
-    /// Impostazione pesante consigliata per l'uso reale (~1 GiB).
+    /// Heavy setting recommended for real use (~1 GiB).
     pub fn strong() -> Self {
         ArgonParams {
             mem_kib: ARGON_MEM_KIB,
@@ -85,7 +85,7 @@ impl ArgonParams {
         }
     }
 
-    /// Impostazione leggera per test/debug (NON per uso reale).
+    /// Light setting for tests/debugging (NOT for real use).
     pub fn fast() -> Self {
         ArgonParams {
             mem_kib: 8 * 1024,
@@ -95,11 +95,11 @@ impl ArgonParams {
     }
 }
 
-/// Header "core": immutabile dopo la creazione. È l'AAD dei dati ed è coperto
-/// dalla firma. NON contiene la regione keyslot (quella è riscrivibile).
+/// "Core" header: immutable after creation. It is the AAD of the data and is
+/// covered by the signature. It does NOT contain the keyslot region (which is rewritable).
 ///
-/// Tutti i campi sono a dimensione fissa ([`HEADER_BODY_LEN`] byte), così
-/// `slot_region_start` si può fissare senza dipendenze circolari.
+/// Every field has a fixed size ([`HEADER_BODY_LEN`] bytes), so
+/// `slot_region_start` can be fixed without circular dependencies.
 #[derive(Debug, Clone)]
 pub struct CoreHeader {
     pub format_version: u16,
@@ -125,9 +125,9 @@ fn magic_for(version: u16) -> Result<[u8; 8]> {
 }
 
 impl CoreHeader {
-    /// Byte del corpo (senza magic), usati come AAD.
+    /// Body bytes (without the magic), used as AAD.
     pub fn body_bytes(&self) -> Vec<u8> {
-        // Solo campi a taglia fissa: la larghezza delle lunghezze è irrilevante.
+        // Fixed-size fields only: the length width does not matter.
         let mut e = Enc::new(LenWidth::U32);
         e.u16(self.format_version);
         e.u32(self.flags);
@@ -166,17 +166,17 @@ impl CoreHeader {
         Ok(h)
     }
 
-    /// Lunghezza fissa del corpo serializzato.
+    /// Fixed length of the serialized body.
     pub fn body_len() -> usize {
         HEADER_BODY_LEN
     }
 
-    /// Offset a cui inizia la regione keyslot: `8 (magic) + 4 (len) + body`.
+    /// Offset where the keyslot region starts: `8 (magic) + 4 (len) + body`.
     pub fn slot_region_start_for_body_len(body_len: usize) -> u64 {
         (8 + 4 + body_len) as u64
     }
 
-    /// Larghezza delle lunghezze usata dall'indice di questa versione.
+    /// Length width used by the index of this version.
     pub fn len_width(&self) -> LenWidth {
         if self.format_version >= FORMAT_VERSION {
             LenWidth::U32
@@ -193,8 +193,8 @@ impl CoreHeader {
         Ok(body)
     }
 
-    /// Legge e valida l'header (v4 o v3). Restituisce anche i byte del corpo
-    /// così come sono su disco (servono come AAD).
+    /// Reads and validates the header (v4 or v3). Also returns the body bytes
+    /// exactly as they are on disk (they are the AAD).
     pub fn read_from<R: Read>(r: &mut R) -> Result<(CoreHeader, Vec<u8>)> {
         let mut magic = [0u8; 8];
         r.read_exact(&mut magic)?;
@@ -207,10 +207,10 @@ impl CoreHeader {
         };
         let mut len_buf = [0u8; 4];
         r.read_exact(&mut len_buf)?;
-        // Taglia fissa: niente allocazioni decise da un header non ancora
-        // verificato.
+        // Fixed size: no allocation is driven by a header that has not been
+        // verified yet.
         if u32::from_le_bytes(len_buf) as usize != HEADER_BODY_LEN {
-            return Err(AxError::Corrupt("lunghezza dell'header non valida"));
+            return Err(AxError::Corrupt("invalid header length"));
         }
         let mut body = vec![0u8; HEADER_BODY_LEN];
         r.read_exact(&mut body)?;
@@ -230,13 +230,13 @@ impl CoreHeader {
         if header.slot_region_start != Self::slot_region_start_for_body_len(HEADER_BODY_LEN)
             || header.slot_region_len != SLOT_REGION_LEN as u64
         {
-            return Err(AxError::Corrupt("regione keyslot non valida"));
+            return Err(AxError::Corrupt("invalid keyslot region"));
         }
         Ok((header, body))
     }
 }
 
-/// Footer con gli offset necessari a ritrovare indice e stream.
+/// Footer with the offsets needed to find the index and the stream.
 #[derive(Debug, Clone)]
 pub struct Footer {
     pub chunk_count: u64,
@@ -259,7 +259,7 @@ impl Footer {
 
     pub fn decode(body: &[u8]) -> Result<Footer> {
         if body.len() != FOOTER_BODY_LEN {
-            return Err(AxError::Corrupt("lunghezza del footer non valida"));
+            return Err(AxError::Corrupt("invalid footer length"));
         }
         let mut d = Dec::new(body, LenWidth::U32);
         let f = Footer {
@@ -281,25 +281,25 @@ impl Footer {
         Ok(())
     }
 
-    /// Legge il footer dalla coda del file (già privato della firma).
+    /// Reads the footer from the end of the file (signature already removed).
     pub fn read_tail(buf_without_sig: &[u8]) -> Result<Footer> {
         let n = buf_without_sig.len();
         if n < 8 {
-            return Err(AxError::Corrupt("file troppo corto per il footer"));
+            return Err(AxError::Corrupt("file too short for the footer"));
         }
         if buf_without_sig[n - 4..n] != FOOTER_MAGIC {
-            return Err(AxError::Corrupt("footer magic assente"));
+            return Err(AxError::Corrupt("footer magic missing"));
         }
         let len = u32::from_le_bytes(buf_without_sig[n - 8..n - 4].try_into().unwrap()) as usize;
         if len != FOOTER_BODY_LEN || n < 8 + len {
-            return Err(AxError::Corrupt("footer troncato o non valido"));
+            return Err(AxError::Corrupt("footer truncated or invalid"));
         }
         Footer::decode(&buf_without_sig[n - 8 - len..n - 8])
     }
 }
 
-/// Data di modifica di un file: secondi (anche negativi, prima del 1970) e
-/// nanosecondi rispetto all'epoca Unix.
+/// Modification time of a file: seconds (negative too, before 1970) and
+/// nanoseconds relative to the Unix epoch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileTime {
     pub secs: i64,
@@ -315,7 +315,7 @@ impl FileTime {
                 nanos: d.subsec_nanos(),
             }),
             Err(e) => {
-                // prima del 1970: normalizza a nanos positivi
+                // before 1970: normalize to positive nanos
                 let d = e.duration();
                 let mut secs = -i64::try_from(d.as_secs()).ok()?;
                 let mut nanos = d.subsec_nanos();
@@ -343,11 +343,11 @@ impl FileTime {
     }
 }
 
-/// Indice (catalogo) dei file, serializzato e poi cifrato.
+/// Index (catalog) of the files, serialized and then encrypted.
 ///
-/// `chunk_offsets[i]` = offset nel file del record del blocco `i` (inizio del
-/// nonce). Serve per l'accesso casuale ai blocchi in fase di estrazione a
-/// streaming (memoria limitata).
+/// `chunk_offsets[i]` = offset in the file of the record of block `i` (start
+/// of the nonce). Used for random access to blocks during streaming
+/// extraction (bounded memory).
 #[derive(Debug, Clone, Default)]
 pub struct IndexPlaintext {
     pub entries: Vec<FileEntry>,
@@ -359,19 +359,19 @@ pub struct FileEntry {
     pub path: String,
     pub size: u64,
     pub mode: u32,
-    /// Data di modifica (solo v4; `None` negli archivi v3).
+    /// Modification time (v4 only; `None` in v3 archives).
     pub mtime: Option<FileTime>,
     pub chunks: Vec<u64>,
     pub blake3: [u8; 32],
 }
 
-/// Byte minimi di una voce nell'indice (per i controlli anti-allocazione).
+/// Minimum bytes of an index entry (for the anti-allocation checks).
 const MIN_ENTRY_V4: usize = 4 + 8 + 4 + 1 + 4 + 32;
 const MIN_ENTRY_V3: usize = 8 + 8 + 4 + 8 + 32;
 
 impl IndexPlaintext {
-    /// Codifica v4: struttura con lunghezze `u32`, poi compressa (zstd con
-    /// fallback grezzo, come i blocchi) prima di essere cifrata.
+    /// v4 encoding: structure with `u32` lengths, then compressed (zstd with a
+    /// raw fallback, like the blocks) before being encrypted.
     pub fn encode_v4(&self, zstd_level: i32) -> Result<Vec<u8>> {
         let mut e = Enc::new(LenWidth::U32);
         e.len(self.entries.len())?;
@@ -400,7 +400,7 @@ impl IndexPlaintext {
         compress::compress_block(&e.finish(), zstd_level)
     }
 
-    /// Decodifica l'indice (già decifrato) secondo la versione dell'archivio.
+    /// Decodes the (already decrypted) index according to the archive version.
     pub fn decode(bytes: &[u8], version: u16) -> Result<IndexPlaintext> {
         if version >= FORMAT_VERSION {
             let plain = compress::decompress_block(bytes)?;
@@ -424,7 +424,7 @@ impl IndexPlaintext {
                     secs: d.i64()?,
                     nanos: d.u32()?,
                 }),
-                _ => return Err(AxError::Decode("campo data non valido")),
+                _ => return Err(AxError::Decode("invalid time field")),
             };
             let chunks = d.u64_vec()?;
             let blake3 = d.array()?;
@@ -445,8 +445,8 @@ impl IndexPlaintext {
         })
     }
 
-    /// Layout v3 (identico a bincode 1.x): lunghezze `u64`, niente mtime,
-    /// niente compressione.
+    /// v3 layout (identical to bincode 1.x): `u64` lengths, no mtime,
+    /// no compression.
     fn decode_v3(b: &[u8]) -> Result<IndexPlaintext> {
         let mut d = Dec::new(b, LenWidth::U64);
         let n = d.len(MIN_ENTRY_V3)?;
