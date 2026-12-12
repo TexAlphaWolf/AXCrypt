@@ -6,9 +6,15 @@ members = [
     "crates/gui",
 ]
 
-# Dipendenze condivise: versioni stabili e compatibili tra loro.
-# Criterio: ultima versione stabile pienamente compatibile con lo stack,
-# non l'ultimissima release in assoluto.
+# Shared package metadata: every crate inherits the same release version.
+[workspace.package]
+version = "1.1.1"
+edition = "2021"
+license = "LicenseRef-Proprietary"
+
+# Shared dependencies: stable versions that are compatible with each other.
+# Rule: the latest stable release that is fully compatible with the stack,
+# not necessarily the very latest release.
 [workspace.dependencies]
 zstd = "0.14"
 chacha20poly1305 = "0.10"
@@ -23,8 +29,8 @@ rayon = "1.10"
 reed-solomon-simd = "3.1"
 
 [profile.release]
-opt-level = "z"      # binario compatto
+opt-level = "z"      # compact binary
 lto = true           # link-time optimization
 codegen-units = 1
 panic = "abort"
-strip = "symbols"    # rimuove i simboli dal binario di release
+strip = "symbols"    # strip symbols from the release binary

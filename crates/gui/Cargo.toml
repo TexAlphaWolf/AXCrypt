@@ -1,9 +1,9 @@
 [package]
 name = "axcrypt-gui"
-version = "0.2.0"
-edition = "2021"
-description = "GUI di AXCrypt (egui/eframe) che riusa il core."
-license = "LicenseRef-Proprietary"
+version.workspace = true
+edition.workspace = true
+description = "AXCrypt GUI (egui/eframe) built on the core."
+license.workspace = true
 publish = false
 
 [[bin]]

@@ -1,9 +1,9 @@
 [package]
 name = "axcrypt-cli"
-version = "0.1.0"
-edition = "2021"
-description = "CLI di AXCrypt."
-license = "LicenseRef-Proprietary"
+version.workspace = true
+edition.workspace = true
+description = "AXCrypt command-line interface."
+license.workspace = true
 publish = false
 
 [[bin]]

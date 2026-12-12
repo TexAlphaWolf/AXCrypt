@@ -1,109 +1,141 @@
 # Changelog
 
-Tutte le modifiche rilevanti sono documentate qui. Il formato segue
-[Keep a Changelog](https://keepachangelog.com/it/1.1.0/) e il progetto usa il
-[Versionamento Semantico](https://semver.org/lang/it/).
+All notable changes to this project are documented in this file. The format
+is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
+project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.1] - Non rilasciato
+> **Version numbering note:** after 0.5.2 the project jumped straight to
+> 1.0.1. There is no 1.0.0 release and no 0.6.x release: the work previously
+> drafted as 0.6.0 and 0.6.1 was never tagged and shipped as part of 1.0.1.
 
-### Aggiunto
-- **Packing e firma dei binari di release**. La pipeline comprime gli
-  eseguibili con UPX (`installer/pack.ps1`) e li firma con una firma
-  Authenticode SHA-256 + timestamp (`installer/sign.ps1`), installer compreso.
-- `installer/make-test-cert.ps1`: certificato self-signed per provare la
-  pipeline di firma in locale.
-- `docs/SIGNING.md`: guida a packing, firma e scelta del certificato.
+## [1.1.1] - 2026-12-12
 
-### Modificato
-- `release.yml`: UPX + firma attivi solo quando è configurato un certificato
-  (secret `SIGN_PFX_BASE64` / `SIGN_PFX_PASSWORD`); packing e firma viaggiano
-  insieme, così senza certificato la release esce pulita (non compressa, non
-  firmata) e non si rischiano falsi positivi degli antivirus. La versione
-  dell'installer ora arriva dal tag.
-- Installer: versione parametrica (`/DAppVersion=...`) e campi VersionInfo.
+### Changed
+- All crates (`axcrypt-core`, `axcrypt-cli`, `axcrypt-gui`) now share a single
+  version, inherited from `[workspace.package]`. Previously they carried
+  unrelated versions (core 0.3.0, GUI 0.2.0, CLI 0.1.0), so
+  `axcrypt --version` did not match the release.
+- The installer's default version now matches the release (the release
+  workflow still passes the version from the tag).
+- Changelog and `Cargo.toml` comments translated to English; the changelog now
+  covers 1.0.1 and 1.1.0.
 
-## [0.6.0] - 2026-11-03
+## [1.1.0] - 2026-11-24
 
-### Aggiunto
-- **Formato archivio v4** (`AXCRYPT4`): codifica binaria propria e documentata
-  in `docs/FORMAT_SPEC.md`, senza `serde`/`bincode`.
-- Indice più compatto: lunghezze a `u32` e compressione zstd prima della
-  cifratura (oltre il 50% più piccolo su archivi con molti file).
-- **Date di modifica** dei file salvate nell'archivio e ripristinate in
-  estrazione.
-- Test di robustezza: ogni byte alterato e ogni troncamento devono dare un
-  errore pulito; fixture di un archivio v3 reale per i test di compatibilità.
+### Added
+- **GUI**: the archive input can now be either a single file or a whole
+  folder (#18).
 
-### Modificato
-- Gli archivi **v3 restano leggibili** (estrazione, `list`, `info`, `changepw`,
-  `addkey`, `rmkey`, `repair`). I nuovi archivi sono sempre v4.
-- I `.rec` v2 restano validi (stesso layout, ora codificato senza bincode).
-- Rimosse le dipendenze `serde` e `bincode` dal core: cargo-audit non segnala
-  più nulla nel core.
+### Changed
+- **GUI**: updated `eframe` to 0.37.0.
 
-### Sicurezza
-- Limiti massimi ai parametri Argon2id letti dagli slot (4 GiB, 32 iterazioni,
-  16 lane). Prima un singolo bit alterato in uno slot poteva far tentare
-  un'allocazione di decine di GiB (crash) o miliardi di iterazioni (blocco).
-- Header e footer validati a taglia fissa prima di qualsiasi allocazione;
-  corretto un possibile underflow nella lettura del footer di file malformati.
+## [1.0.1] - 2026-11-24
+
+### Added
+- **Archive format v4** (`AXCRYPT4`): a custom, documented binary encoding
+  (see `docs/FORMAT_SPEC.md`) that no longer depends on `serde`/`bincode`.
+- More compact index: `u32` lengths and zstd compression before encryption
+  (more than 50% smaller on archives with many files).
+- File **modification times** are stored in the archive and restored on
+  extraction.
+- Robustness tests: every altered byte and every truncation must produce a
+  clean error; fixture of a real v3 archive for compatibility tests.
+- **Packing and signing of release binaries**: the pipeline compresses the
+  executables with UPX (`installer/pack.ps1`) and signs them, installer
+  included, with an Authenticode SHA-256 signature plus timestamp
+  (`installer/sign.ps1`).
+- `installer/make-test-cert.ps1`: self-signed certificate to try the signing
+  pipeline locally.
+- `docs/SIGNING.md`: guide to packing, signing and choosing a certificate.
+- `.cargo/audit.toml`: documented exceptions for advisories that have no fixed
+  version yet (`ttf-parser`, and `zbus_names`/`zvariant`/`zvariant_derive`,
+  which are Linux-only and not built on Windows).
+
+### Changed
+- **v3 archives remain readable** (extraction, `list`, `info`, `changepw`,
+  `addkey`, `rmkey`, `repair`). New archives are always v4.
+- v2 `.rec` files remain valid (same layout, now encoded without bincode).
+- Removed the `serde` and `bincode` dependencies from the core: cargo-audit no
+  longer reports anything in the core.
+- `release.yml`: UPX packing and signing run only when a certificate is
+  configured (`SIGN_PFX_BASE64` / `SIGN_PFX_PASSWORD` secrets). Packing and
+  signing go together, so without a certificate the release is published
+  uncompressed and unsigned, avoiding antivirus false positives. The installer
+  version now comes from the tag.
+- Installer: version is a parameter (`/DAppVersion=...`), with VersionInfo
+  fields.
+- Updated dependencies, including `clap`, `rpassword`, `walkdir`, `zeroize`
+  and `zstd`.
+
+### Security
+- Bumped `url` to 2.5.9 (RUSTSEC-2026-0592).
+- Upper bounds on the Argon2id parameters read from key slots (4 GiB,
+  32 iterations, 16 lanes). Previously a single flipped bit in a slot could
+  trigger an allocation of tens of GiB (crash) or billions of iterations
+  (hang).
+- Header and footer are validated at a fixed size before any allocation; fixed
+  a possible underflow when reading the footer of malformed files.
 
 ## [0.5.2] - 2026-11-03
 
-### Modificato
-- **GUI**: aggiornata a `eframe`/`egui` 0.36.2 (da 0.28) e `rfd` 0.17.2.
-  Porting alle nuove API (`App::ui`, `Panel`, `CornerRadius`, `Frame::NONE`)
-  mantenendo tema e funzioni invariati. Gli avvisi di cargo-audit sulla GUI
-  scendono da 9 a 4: restano `ttf-parser` (font di egui, nessuna alternativa
-  upstream) e `zbus_names`/`zvariant`/`zvariant_derive` (solo Linux, non
-  compilati su Windows).
+### Changed
+- **GUI**: updated to `eframe`/`egui` 0.36.2 (from 0.28) and `rfd` 0.17.2.
+  Ported to the new APIs (`App::ui`, `Panel`, `CornerRadius`, `Frame::NONE`)
+  with theme and features unchanged. cargo-audit warnings on the GUI dropped
+  from 9 to 4: what remains is `ttf-parser` (egui fonts, no upstream
+  alternative) and `zbus_names`/`zvariant`/`zvariant_derive` (Linux only, not
+  built on Windows).
 
-### Corretto
-- GUI: i simboli del pallino di stato e della freccia del generatore password
-  non erano presenti nei font di egui e apparivano come quadratini vuoti; ora
-  il pallino è disegnato e la freccia usa un glifo supportato.
+### Fixed
+- GUI: the status dot and the password generator arrow symbols were missing
+  from the egui fonts and showed up as empty boxes; the dot is now drawn and
+  the arrow uses a supported glyph.
 
 ## [0.5.1] - 2026-11-03
 
-### Modificato
-- **Recovery record**: sostituita la libreria `reed-solomon-erasure` con
-  `reed-solomon-simd` (mantenuta, più veloce). Rimuove dal core le dipendenze
-  segnalate da cargo-audit: `lru` (unsound, RUSTSEC-2026-0253) e `instant`
-  (non mantenuto, RUSTSEC-2024-0384).
-- Granularità del recupero più fine: fino a 1024 blocchi dati (prima 200), così
-  i danni sparsi consumano meno parità.
-- Formato `.rec` **v2**: i `.rec` creati con la 0.5.0 vanno rigenerati con
-  `axcrypt protect`. Gli archivi `.axc` non cambiano.
-- zstd aggiornato alla 0.14.
+### Changed
+- **Recovery record**: replaced the `reed-solomon-erasure` library with
+  `reed-solomon-simd` (maintained and faster). This removes from the core the
+  dependencies flagged by cargo-audit: `lru` (unsound, RUSTSEC-2026-0253) and
+  `instant` (unmaintained, RUSTSEC-2024-0384).
+- Finer recovery granularity: up to 1024 data blocks (previously 200), so
+  scattered damage consumes less parity.
+- `.rec` format **v2**: `.rec` files created with 0.5.0 must be regenerated
+  with `axcrypt protect`. `.axc` archives are unchanged.
+- zstd updated to 0.14.
 
-### Sicurezza
-- CI con permessi minimi (`contents: read`), Dependabot e audit delle
-  dipendenze (cargo-audit) attivi.
+### Security
+- CI with minimal permissions (`contents: read`), Dependabot and dependency
+  auditing (cargo-audit) enabled.
 
 ## [0.5.0] - 2026-11-03
 
-### Aggiunto
-- **Core**: formato `.axc` con deduplicazione a blocchi (FastCDC) + zstd,
-  cifratura autenticata XChaCha20-Poly1305, derivazione chiavi Argon2id, firma
-  Ed25519 degli archivi.
-- **Cifratura a busta (keyslot)**: chiave master casuale avvolta da
-  password+keyfile; cambio password istantaneo e fino a 8 chiavi d'accesso.
-- **Streaming**: pack/unpack a memoria limitata (~25 MB di picco anche su
-  archivi oltre 1 GB), con tabella offset dei blocchi.
-- **Recovery record**: parità Reed-Solomon in un sidecar `.rec` (`protect` /
+### Added
+- **Core**: `.axc` format with block deduplication (FastCDC) + zstd,
+  XChaCha20-Poly1305 authenticated encryption, Argon2id key derivation and
+  Ed25519 archive signatures.
+- **Envelope encryption (key slots)**: a random master key wrapped by
+  password + keyfile; instant password change and up to 8 access keys.
+- **Streaming**: memory-bounded pack/unpack (~25 MB peak even on archives over
+  1 GB), with a block offset table.
+- **Recovery record**: Reed-Solomon parity in a `.rec` sidecar (`protect` /
   `repair`).
-- **Generatore di password** con stima di robustezza.
+- **Password generator** with strength estimation.
 - **CLI** `axcrypt`: keygen, makekeyfile, pack, unpack, list, info, changepw,
   addkey, rmkey, protect, repair.
-- **GUI** egui/eframe (tema scuro, generatore integrato, operazioni in
-  background).
-- **Multithreading** (rayon) su compressione/cifratura dei blocchi.
-- Installer Windows (Inno Setup), CI e pipeline di release su GitHub Actions.
+- **GUI** built with egui/eframe (dark theme, built-in generator, background
+  operations).
+- **Multithreading** (rayon) for block compression and encryption.
+- Windows installer (Inno Setup), CI and release pipeline on GitHub Actions.
 
-### Sicurezza
-- Chiavi e segreti azzerati in memoria (zeroize).
-- Metadati (nomi file inclusi) cifrati; firma con verifica del firmatario fidato
-  (`--trust`).
+### Security
+- Keys and secrets are zeroed in memory (zeroize).
+- Metadata (file names included) is encrypted; signatures are checked against
+  a trusted signer (`--trust`).
 
-[0.5.1]: https://github.com/TexAlphaWolf/AXCrypt/releases/tag/v0.5.1
+[1.1.1]: https://github.com/TexAlphaWolf/AXCrypt/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/TexAlphaWolf/AXCrypt/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/TexAlphaWolf/AXCrypt/compare/v0.5.2...v1.0.1
+[0.5.2]: https://github.com/TexAlphaWolf/AXCrypt/compare/v0.5.1...v0.5.2
+[0.5.1]: https://github.com/TexAlphaWolf/AXCrypt/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/TexAlphaWolf/AXCrypt/releases/tag/v0.5.0

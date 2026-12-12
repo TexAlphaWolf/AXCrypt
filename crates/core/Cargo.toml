@@ -1,9 +1,9 @@
 [package]
 name = "axcrypt-core"
-version = "0.3.0"
-edition = "2021"
-description = "Core di AXCrypt: formato, compressione, cifratura, firma."
-license = "LicenseRef-Proprietary"
+version.workspace = true
+edition.workspace = true
+description = "AXCrypt core: archive format, compression, encryption, signing."
+license.workspace = true
 publish = false
 
 [lib]
