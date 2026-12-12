@@ -8,6 +8,22 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 > 1.0.1. There is no 1.0.0 release and no 0.6.x release: the work previously
 > drafted as 0.6.0 and 0.6.1 was never tagged and shipped as part of 1.0.1.
 
+## [1.1.2] - 2026-12-12
+
+### Security
+- Bump `ed25519-dalek` to 3.0.0 and `curve25519-dalek` to 5.1.0
+  (RUSTSEC-2026-0620: incorrect scalar multiplication in the AVX-512
+  backend); fixes #19. The archive and signature format is unchanged:
+  archives signed by earlier versions still verify, and new tests check a
+  v1.1.1 archive and a fixed reference signature.
+
+### Changed
+- Signing keys are generated from a 32-byte seed drawn from the system RNG
+  (same construction as before), so `ed25519-dalek` no longer needs its
+  `rand_core` feature.
+- Yanked transitive dependencies updated (`serde` 1.0.230,
+  `pin-project-lite` 0.2.19, `owned_ttf_parser` 0.25.3).
+
 ## [1.1.1] - 2026-12-12
 
 ### Changed
@@ -146,6 +162,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Metadata (file names included) is encrypted; signatures are checked against
   a trusted signer (`--trust`).
 
+[1.1.2]: https://github.com/TexAlphaWolf/AXCrypt/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/TexAlphaWolf/AXCrypt/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/TexAlphaWolf/AXCrypt/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/TexAlphaWolf/AXCrypt/compare/v0.5.2...v1.0.1

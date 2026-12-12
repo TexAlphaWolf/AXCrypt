@@ -7,6 +7,7 @@
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use rand::rngs::OsRng;
+use rand::RngCore;
 use std::fs;
 use std::path::Path;
 use zeroize::Zeroize;
@@ -16,8 +17,13 @@ use crate::error::{AxError, Result};
 const ID_MAGIC: [u8; 8] = *b"AXID1\0\0\0";
 
 /// Genera una nuova coppia di chiavi di firma.
+/// The 32-byte seed comes from the system RNG and is wiped after use.
 pub fn generate() -> SigningKey {
-    SigningKey::generate(&mut OsRng)
+    let mut seed = [0u8; 32];
+    OsRng.fill_bytes(&mut seed);
+    let sk = SigningKey::from_bytes(&seed);
+    seed.zeroize();
+    sk
 }
 
 /// Salva l'identità (chiave privata + pubblica) su file.

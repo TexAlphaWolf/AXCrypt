@@ -180,8 +180,8 @@ Continuous integration runs on GitHub Actions (see `.github/workflows/`):
 To publish a release, tag the release commit on `main` and push the tag:
 
 ```powershell
-git tag -a v1.1.1 -m "v1.1.1"
-git push origin v1.1.1
+git tag -a v1.1.2 -m "v1.1.2"
+git push origin v1.1.2
 ```
 
 (`.gitignore` already excludes `target/`, `*.axid`/`*.key` keys, keyfiles and

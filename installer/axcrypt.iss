@@ -6,9 +6,9 @@
 ; L'output è  installer\Output\AXCrypt-Setup.exe
 
 #define AppName "AXCrypt"
-; La versione si può passare da riga di comando:  ISCC.exe /DAppVersion=1.1.1 ...
+; La versione si può passare da riga di comando:  ISCC.exe /DAppVersion=1.1.2 ...
 #ifndef AppVersion
-  #define AppVersion "1.1.1"
+  #define AppVersion "1.1.2"
 #endif
 #define Publisher "Tex"
 #define CliExe "axcrypt.exe"

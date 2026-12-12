@@ -4,6 +4,10 @@
 //! creato dalla 0.5.2 (ultima versione con bincode); `v2_sample_rec.bin` è il
 //! suo recovery record. I contenuti sorgente si rigenerano qui in modo
 //! deterministico per confrontarli byte per byte.
+//!
+//! `tests/fixtures/v4_sample_axc.bin` is a real v4 archive created and signed
+//! by v1.1.1 (ed25519-dalek 2.2) with a fixed identity seed. It guards the
+//! signature format across ed25519-dalek upgrades.
 
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -448,4 +452,97 @@ fn parametri_argon_alterati_non_esauriscono_la_memoria() {
         addkey(&a, &sec, &other, &troppo),
         Err(AxError::Kdf(_))
     ));
+}
+
+// ---------------------------------------------------------------------
+// Signatures created before the ed25519-dalek 3 upgrade (v1.1.1)
+// ---------------------------------------------------------------------
+
+/// Identity seed used to sign the v1.1.1 fixture and the reference vector.
+const V111_SEED: [u8; 32] = [0x42; 32];
+const V111_PUBKEY: &str = "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12";
+const V111_REF_MSG: &[u8] = b"axcrypt reference signature v1.1.1";
+/// Signature of `V111_REF_MSG` produced by v1.1.1 (ed25519-dalek 2.2).
+const V111_REF_SIG: &str = "2b03066122f6083f217cfa3256040d74f5082dc28289205d0cd926b0e31864d9\
+                            4dedf8b0aede4029073909ca6e92e318cd71cb57f4c7d5c9c3b0796d16e7e105";
+
+fn unhex<const N: usize>(s: &str) -> [u8; N] {
+    let s: String = s.split_whitespace().collect();
+    assert_eq!(s.len(), 2 * N);
+    let mut out = [0u8; N];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap();
+    }
+    out
+}
+
+/// Expected contents of the v1.1.1 fixture (same recipe as its generator).
+fn v111_expected() -> Vec<(&'static str, Vec<u8>, FileTime)> {
+    let mut blob = vec![0u8; 120_000];
+    blake3::Hasher::new()
+        .update(b"axcrypt-fixture-v4")
+        .finalize_xof()
+        .fill(&mut blob);
+    let t = |secs| FileTime { secs, nanos: 0 };
+    vec![
+        (
+            "readme.txt",
+            "v1.1.1 signed fixture line\n".repeat(4000).into_bytes(),
+            t(1_600_000_000),
+        ),
+        ("data/blob.bin", blob, t(1_700_000_000)),
+        ("data/empty.dat", Vec::new(), t(1_234_567_890)),
+        (
+            "note.txt",
+            "nota àèìòù €".as_bytes().to_vec(),
+            t(981_173_106),
+        ),
+    ]
+}
+
+#[test]
+fn reference_signature_from_v1_1_1_is_unchanged() {
+    let sk = ed25519_dalek::SigningKey::from_bytes(&V111_SEED);
+    let pk: [u8; 32] = unhex(V111_PUBKEY);
+    let sig: [u8; 64] = unhex(V111_REF_SIG);
+    assert_eq!(sk.verifying_key().to_bytes(), pk);
+    // Ed25519 is deterministic: same key and message, same bytes.
+    assert_eq!(crypto::sign(&sk, V111_REF_MSG), sig);
+    crypto::verify(&pk, V111_REF_MSG, &sig).unwrap();
+    assert!(crypto::verify(&pk, b"another message", &sig).is_err());
+}
+
+#[test]
+fn archive_signed_by_v1_1_1_still_verifies_and_extracts() {
+    let a = fixture("v4_sample_axc.bin");
+    let pk: [u8; 32] = unhex(V111_PUBKEY);
+    let core = verify_signature_file(&a, Some(&pk)).unwrap();
+    assert_eq!(core.format_version, FORMAT_VERSION);
+    assert_eq!(core.signer_pubkey, pk);
+    assert!(verify_signature_file(&a, Some(&fixture_pubkey())).is_err());
+
+    let sec = Secret::new(b"fixture-v4".to_vec(), Some(vec![9u8; 32]));
+    let expected = v111_expected();
+    let info = read_index_file(&a, &sec, Some(&pk)).unwrap();
+    assert_eq!(info.index.entries.len(), expected.len());
+    for (e, (rel, _, t)) in info.index.entries.iter().zip(&expected) {
+        assert_eq!(e.path, *rel);
+        assert_eq!(e.mtime, Some(*t));
+    }
+
+    let out = tmpdir();
+    let written = unpack_file(&a, &sec, Some(&pk), &out).unwrap();
+    assert_eq!(written.len(), expected.len());
+    for (rel, data, _) in &expected {
+        assert_eq!(&fs::read(out.join(rel)).unwrap(), data, "{rel}");
+    }
+}
+
+#[test]
+fn generated_identity_signs_and_verifies() {
+    let sk = identity::generate();
+    let pk = sk.verifying_key().to_bytes();
+    let sig = crypto::sign(&sk, b"msg");
+    crypto::verify(&pk, b"msg", &sig).unwrap();
+    assert_ne!(sk.to_bytes(), identity::generate().to_bytes());
 }
