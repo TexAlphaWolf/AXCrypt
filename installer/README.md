@@ -1,52 +1,58 @@
-# Installer di AXCrypt (Windows, Inno Setup)
+# AXCrypt installer (Windows, Inno Setup)
 
-## Come generare `AXCrypt-Setup.exe`
+## Building `AXCrypt-Setup.exe`
 
-1. Costruisci i binari di release:
+1. Build the release binaries:
    ```powershell
-   cd I:\Archiviatore-cifrato
+   cd AXCrypt
    cargo build --release
    ```
-2. Compila l'installer (uno dei due modi):
-   - **IDE**: apri `installer\axcrypt.iss` con Inno Setup e premi **Compile**.
-   - **Terminale**:
+2. Compile the installer (either way):
+   - **IDE**: open `installer\axcrypt.iss` in Inno Setup and press **Compile**.
+   - **Terminal**:
      ```powershell
      & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\axcrypt.iss
      ```
-3. Trovi il risultato in `installer\Output\AXCrypt-Setup.exe`. Quello è il file
-   da copiare e lanciare sull'altra macchina.
+3. The result is `installer\Output\AXCrypt-Setup.exe`. That is the file to
+   copy and run on the other machine.
 
-L'installer: copia `axcrypt.exe` e `axcrypt-gui.exe` in Program Files, crea il
-collegamento nel menu Start (e opzionalmente sul desktop), e — se scegli il
-relativo task — aggiunge `axcrypt` al PATH.
+The installer copies `axcrypt.exe` and `axcrypt-gui.exe` to Program Files,
+creates the Start menu shortcut (and optionally a desktop one) and, if you pick
+the corresponding task, adds `axcrypt` to the PATH.
 
-## Packing (UPX) e firma (Authenticode)
+## Packing (UPX) and signing (Authenticode)
 
-La release compila, comprime con UPX e firma i binari. Vedi
-[`docs/SIGNING.md`](../docs/SIGNING.md) per i dettagli. In breve, in locale:
+The release builds, compresses with UPX and signs the binaries. See
+[`docs/SIGNING.md`](../docs/SIGNING.md) for details. In short, locally:
 
 ```powershell
 cargo build --release
-pwsh installer\pack.ps1 -Files targeteleasexcrypt.exe,targeteleasexcrypt-gui.exe
-# firma opzionale (serve un certificato; per i test: make-test-cert.ps1)
-pwsh installer\sign.ps1 -Files targeteleasexcrypt.exe,targeteleasexcrypt-gui.exe
+pwsh installer\pack.ps1 -Files target\release\axcrypt.exe,target\release\axcrypt-gui.exe
+# optional signing (requires a certificate; for tests: make-test-cert.ps1)
+pwsh installer\sign.ps1 -Files target\release\axcrypt.exe,target\release\axcrypt-gui.exe
 ```
 
-Ordine: build -> UPX -> firma. Si comprime prima e si firma dopo, altrimenti la
-firma si invaliderebbe. L'installer va poi compilato DOPO questi due passi, così
-impacchetta gli exe già compressi e firmati.
+Order: build -> UPX -> signing. Compress first and sign after, otherwise the
+signature would be invalidated. Compile the installer AFTER these two steps, so
+it packages the already compressed and signed executables.
 
-## Binario davvero standalone (consigliato per distribuire)
+## Truly standalone binary (recommended for distribution)
 
-Per impostazione predefinita i binari MSVC dipendono dal runtime Visual C++
-(di solito già presente su Windows 10/11). Per non dipenderne affatto, linka il
-CRT staticamente: il file `.cargo\config.toml` incluso nel progetto lo fa già.
-Dopo averlo aggiunto o modificato, **ricostruisci** con `cargo build --release`.
+By default MSVC binaries depend on the Visual C++ runtime (usually already
+present on Windows 10/11). To remove that dependency entirely, link the CRT
+statically by adding a `.cargo\config.toml` file with:
 
-## Alternative
+```toml
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+```
 
-- **Portatile**: senza installer, copi i due `.exe` sull'altra macchina (con il
-  CRT statico sopra sono autonomi).
-- **cargo-dist**: genera installer per Windows/macOS/Linux automaticamente a
-  ogni release su GitHub (lo configuriamo nel passo "pubblicazione").
-- **MSI**: `cargo install cargo-wix` poi `cargo wix` se preferisci un `.msi`.
+After adding or changing it, **rebuild** with `cargo build --release`.
+
+## Alternatives
+
+- **Portable**: no installer, just copy the two `.exe` files to the other
+  machine (with the static CRT above they are self-contained).
+- **cargo-dist**: generates installers for Windows/macOS/Linux automatically
+  on every GitHub release.
+- **MSI**: `cargo install cargo-wix`, then `cargo wix` if you prefer an `.msi`.

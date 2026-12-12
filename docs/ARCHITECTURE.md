@@ -1,121 +1,126 @@
-# Architettura di AXCrypt
+# AXCrypt architecture
 
 ## Workspace
 
-Monorepo Cargo con tre crate:
+Cargo monorepo with three crates:
 
 ```
 axcrypt/
 ├─ Cargo.toml              workspace
-├─ rust-toolchain.toml     toolchain stable MSVC
+├─ rust-toolchain.toml     stable MSVC toolchain
 ├─ docs/
-│  ├─ FORMAT_SPEC.md       specifica del formato .axc
-│  └─ ARCHITECTURE.md      questo file
+│  ├─ FORMAT_SPEC.md       .axc format specification
+│  ├─ SIGNING.md           packing and signing of release binaries
+│  └─ ARCHITECTURE.md      this file
 └─ crates/
-   ├─ core/                libreria: tutta la logica (formato, crypto, I/O)
-   ├─ cli/                 binario a riga di comando (axcrypt)
-   └─ gui/                 interfaccia grafica (fase 2, scheletro)
+   ├─ core/                library: all the logic (format, crypto, I/O)
+   ├─ cli/                 command-line binary (axcrypt)
+   └─ gui/                 graphical interface (egui/eframe)
 ```
 
-Il **core** non conosce né la CLI né la GUI: espone un'API pulita. Entrambi i
-front-end (CLI ora, GUI dopo) la riusano. È qui il "mix sensato" di linguaggi
-di cui parlavamo: un core sicuro e un'interfaccia separata — non codice
-offuscato a mano.
+The **core** knows nothing about the CLI or the GUI: it exposes a clean API that
+both front ends reuse. Keeping a secure core separate from the interface is
+what makes the design robust, not hand-obfuscated code.
 
-## Moduli del core
+## Core modules
 
-| Modulo         | Responsabilità                                                      |
-|----------------|--------------------------------------------------------------------|
-| `error.rs`     | Tipo d'errore unico (`AxError`) con `thiserror`.                    |
-| `format.rs`    | Costanti, `CoreHeader`, `Footer`, `ArgonParams`, (de)serializzazione.|
-| `keys.rs`      | Argon2id (KEK), combinazione keyfile, MFK, sottochiavi dati.        |
-| `keyslot.rs`   | Cifratura a busta: slot che avvolgono la MFK, MAC, apertura.        |
-| `crypto.rs`    | Wrapper AEAD (XChaCha20-Poly1305) e firma/verifica Ed25519.        |
-| `chunk.rs`     | FastCDC + mappa di deduplicazione `hash → index`.                  |
-| `compress.rs`  | zstd con fallback "grezzo" per blocchi incomprimibili.             |
-| `archive.rs`   | pack/unpack (multithread rayon), read_index, changepw/addkey/rmkey. |
-| `recovery.rs`  | Recovery record: parità Reed-Solomon in un sidecar `.rec`.          |
-| `identity.rs`  | Generazione/caricamento della coppia di chiavi di firma.           |
-| `lib.rs`       | Riespone l'API pubblica + suite di test.                           |
+| Module         | Responsibility                                                       |
+|----------------|----------------------------------------------------------------------|
+| `error.rs`     | Single error type (`AxError`) built with `thiserror`.                |
+| `format.rs`    | Constants, `CoreHeader`, `Footer`, `ArgonParams`, (de)serialization. |
+| `keys.rs`      | Argon2id (KEK), keyfile combination, MFK, data subkeys.              |
+| `keyslot.rs`   | Envelope encryption: slots wrapping the MFK, MAC, opening.           |
+| `crypto.rs`    | AEAD wrapper (XChaCha20-Poly1305) and Ed25519 sign/verify.           |
+| `chunk.rs`     | FastCDC + `hash → index` deduplication map.                          |
+| `compress.rs`  | zstd with a "raw" fallback for incompressible blocks.                |
+| `archive.rs`   | pack/unpack (rayon multithreading), read_index, changepw/addkey/rmkey.|
+| `recovery.rs`  | Recovery record: Reed-Solomon parity in a `.rec` sidecar.            |
+| `identity.rs`  | Generation/loading of the signing key pair.                          |
+| `lib.rs`       | Re-exports the public API + test suite.                              |
 
-## Pipeline dati (PACK)
+## Data pipeline (PACK)
 
 ```
-file ─► FastCDC ─► [blocco] ─► BLAKE3 ─► nuovo? ──no──► riusa indice (dedup)
-                                   │ sì
-                                   ▼
-                         zstd (o grezzo) ─► XChaCha20-Poly1305 ─► ChunkRecord
+file ─► FastCDC ─► [block] ─► BLAKE3 ─► new? ──no──► reuse index (dedup)
+                                  │ yes
+                                  ▼
+                        zstd (or raw) ─► XChaCha20-Poly1305 ─► ChunkRecord
 ```
 
-Alla fine: indice cifrato (XChaCha20-Poly1305 con `index_key`) + footer + firma
-Ed25519 sull'intero file.
+At the end: encrypted index (XChaCha20-Poly1305 with `index_key`) + footer +
+Ed25519 signature over the whole file.
 
-## Scelte di dipendenze (stabili e compatibili)
+## Dependency choices (stable and compatible)
 
-| Crate               | Scopo                         |
-|---------------------|-------------------------------|
-| `zstd`              | compressione                  |
-| `chacha20poly1305`  | AEAD XChaCha20-Poly1305       |
-| `argon2`            | KDF Argon2id                  |
-| `blake3`            | hash + keyed-hash + derive_key|
-| `ed25519-dalek`     | firma                         |
-| `fastcdc`           | chunking content-defined      |
-| `reed-solomon-simd` | parità del recovery record    |
-| `zeroize`           | azzeramento chiavi in memoria |
-| `rand`              | sali, nonce, generazione chiavi|
-| `clap` (cli)        | parsing argomenti             |
-| `rpassword` (cli)   | prompt password nascosto      |
-| `anyhow` (cli)      | gestione errori lato comando  |
+| Crate               | Purpose                          |
+|---------------------|----------------------------------|
+| `zstd`              | compression                      |
+| `chacha20poly1305`  | XChaCha20-Poly1305 AEAD          |
+| `argon2`            | Argon2id KDF                     |
+| `blake3`            | hash + keyed hash + derive_key   |
+| `ed25519-dalek`     | signatures                       |
+| `fastcdc`           | content-defined chunking         |
+| `reed-solomon-simd` | recovery record parity           |
+| `zeroize`           | zeroing keys in memory           |
+| `rand`              | salts, nonces, key generation    |
+| `clap` (cli)        | argument parsing                 |
+| `rpassword` (cli)   | hidden password prompt           |
+| `anyhow` (cli)      | command-side error handling      |
 
-Le versioni esatte sono fissate in ogni `Cargo.toml`. Criterio: ultima versione
-**stabile e compatibile** con il resto dello stack, non l'ultimissima in
-assoluto.
+Versions are set in the root `Cargo.toml` (`[workspace.dependencies]`) and in
+each crate's `Cargo.toml`. Rule: the latest **stable and compatible** release
+for the rest of the stack, not necessarily the very latest one.
 
 ## Roadmap
 
+Milestones 0.1 to 0.4 were internal development steps; the first tagged
+release is 0.5.0. After 0.5.2 the project moved straight to 1.0.1.
+
 1. **v0.1** — core + CLI: pack/unpack/list/info/keygen, dedup, zstd, AEAD,
-   firma, password+keyfile. ✓ fatto
-2. **v0.2 (questa)** — cifratura a busta (keyslot), `changepw`/`addkey`/`rmkey`,
-   multithreading (rayon) su pack/unpack. ✓ fatto
-3. **v0.3 (questa)** — pack/unpack a streaming (memoria limitata, regge archivi
-   oltre la RAM); tabella offset dei blocchi per l'accesso casuale. ✓ fatto
-4. **v0.4 (questa)** — recovery record (Reed-Solomon) in sidecar `.rec`:
-   comandi `protect`/`repair`. ✓ fatto
-5. **v0.5** — GUI egui/eframe che riusa il core (schede Crea/Estrai/
-   Chiavi/Recupero, operazioni su thread in background). ✓ fatto
-6. **v0.6** — formato v4: codifica binaria propria (via bincode/serde),
-   indice compatto e compresso, date di modifica, validazione rigida e limiti
-   ai parametri Argon2id; lettura v3 compatibile. ✓ fatto
-7. **Release** — strip simboli (già attivo) + packer/obfuscator sul binario.
+   signatures, password + keyfile. ✓ done
+2. **v0.2** — envelope encryption (key slots), `changepw`/`addkey`/`rmkey`,
+   multithreading (rayon) for pack/unpack. ✓ done
+3. **v0.3** — streaming pack/unpack (bounded memory, handles archives larger
+   than RAM); block offset table for random access. ✓ done
+4. **v0.4** — recovery record (Reed-Solomon) in a `.rec` sidecar: `protect`/
+   `repair` commands. ✓ done
+5. **v0.5** — egui/eframe GUI reusing the core (Create/Extract/Keys/Recovery
+   tabs, operations on background threads). ✓ done
+6. **v1.0.1** — format v4: custom binary encoding (no bincode/serde), compact
+   and compressed index, modification times, strict validation and limits on
+   Argon2id parameters; v3 archives still readable. Optional UPX packing and
+   Authenticode signing of release binaries. ✓ done
+7. **v1.1.0** — GUI: single file or whole folder as archive input; eframe
+   0.37. ✓ done
 
 ## Recovery record (.rec)
 
-Sidecar separato dall'archivio (che resta intatto e firmato). L'archivio è
-diviso in `data_count` blocchi (fino a 1024, di dimensione pari); si calcolano
-`parity_count` blocchi di parità Reed-Solomon con `reed-solomon-simd` (GF(2^16),
-codifica O(n log n)) e un hash breve (BLAKE3, 16 byte) per ogni blocco. In
-`repair` i blocchi con hash non combaciante sono trattati come "cancellati" e
-ricostruiti dalla parità, finché i blocchi dati danneggiati sono al massimo
-quanti i blocchi di parità rimasti integri. Blocchi più piccoli rendono più
-"economici" i danni sparsi: ogni blocco danneggiato consuma un blocco di parità.
+A sidecar separate from the archive (which stays untouched and signed). The
+archive is split into `data_count` blocks (up to 1024, of equal size);
+`parity_count` Reed-Solomon parity blocks are computed with `reed-solomon-simd`
+(GF(2^16), O(n log n) encoding), plus a short hash (BLAKE3, 16 bytes) for each
+block. In `repair`, blocks whose hash does not match are treated as "erased"
+and rebuilt from parity, as long as the damaged data blocks are no more than
+the intact parity blocks. Smaller blocks make scattered damage "cheaper": each
+damaged block consumes one parity block.
 
-Formato `.rec` v2 (magic `AXCREC2`). I `.rec` v1, creati con la vecchia libreria
-`reed-solomon-erasure`, vengono rifiutati: rigenerali con `protect`. Gli archivi
-`.axc` non cambiano. `protect`/`repair` lavorano in memoria (a differenza di
+`.rec` format v2 (magic `AXCREC2`). v1 `.rec` files, created with the old
+`reed-solomon-erasure` library, are rejected: regenerate them with `protect`.
+`.axc` archives do not change. `protect`/`repair` work in memory (unlike
 pack/unpack).
 
-> Nota: lo strumento `cargo run --release --example bench_mem -p axcrypt-core`
-> misura il picco di RAM del pack, utile per verificare lo streaming.
+> Note: `cargo run --release --example bench_mem -p axcrypt-core` measures the
+> peak RAM of pack, which is useful to verify streaming.
 
-## Nota sul binario "difficile da reversare"
+## Note on a "hard to reverse" binary
 
-Non si ottiene mescolando linguaggi nel sorgente: si ottiene **dopo** la
-compilazione, sul binario di release, con:
+This is not achieved by mixing languages in the source code: it is done
+**after** compilation, on the release binary, with:
 
-- `strip` dei simboli (`[profile.release] strip = "symbols"`),
-- `panic = "abort"`, LTO, `opt-level = "z"` per un binario più compatto,
-- un packer/obfuscator esterno (es. UPX per il packing; strumenti di
-  offuscamento del control-flow se vorrai spingerti oltre).
+- symbol stripping (`[profile.release] strip = "symbols"`),
+- `panic = "abort"`, LTO and `opt-level = "z"` for a more compact binary,
+- an external packer/obfuscator (for example UPX for packing; control-flow
+  obfuscation tools if you want to go further).
 
-Resta vero che un reverse engineer determinato arriva comunque al formato: per
-questo la **sicurezza reale sta nella chiave**, non nell'offuscamento.
+A determined reverse engineer will still reach the format: that is why **real
+security lies in the key**, not in obfuscation.

@@ -19,6 +19,19 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   workflow still passes the version from the tag).
 - Changelog and `Cargo.toml` comments translated to English; the changelog now
   covers 1.0.1 and 1.1.0.
+- Documentation translated to English: `README.md`, `CONTRIBUTING.md`,
+  `SECURITY.md`, `installer/README.md` and everything in `docs/`. The CLI and
+  GUI text is still in Italian.
+- Documentation no longer refers to the never-released 0.6.x versions; it now
+  cites 1.0.1 where those changes actually shipped. The supported versions in
+  `SECURITY.md` are now 1.1.x (and 1.0.x for critical fixes).
+
+### Fixed
+- `installer/README.md`: the `pack.ps1`/`sign.ps1` example paths were garbled;
+  the static CRT section described a `.cargo\config.toml` that is not in the
+  repository and now shows how to add it.
+- `docs/ARCHITECTURE.md`: the roadmap said format v4 used bincode/serde (it
+  does not), and the GUI was still described as a skeleton.
 
 ## [1.1.0] - 2026-11-24
 

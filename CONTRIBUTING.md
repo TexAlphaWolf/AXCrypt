@@ -1,29 +1,29 @@
-# Contributi
+# Contributing
 
-AXCrypt è un **progetto proprietario** (vedi [`LICENSE`](LICENSE)). Il codice è
-pubblicato a scopo di consultazione e valutazione.
+AXCrypt is a **proprietary project** (see [`LICENSE`](LICENSE)). The code is
+published for reference and evaluation.
 
-## Contributi di codice
+## Code contributions
 
-Non sono accettati contributi esterni (pull request, fork, patch) senza previo
-accordo scritto con il titolare del progetto. Le pull request non concordate
-verranno chiuse.
+External contributions (pull requests, forks, patches) are not accepted
+without prior written agreement with the project owner. Pull requests that
+were not agreed upon will be closed.
 
-## Segnalazioni
+## Reports
 
-Le segnalazioni sono benvenute tramite **Issue**:
+Reports are welcome through **Issues**:
 
-- **Bug**: usa il template "Segnalazione bug" e includi passi per riprodurre,
-  comportamento atteso e ottenuto, versione e sistema operativo.
-- **Idee / richieste**: usa il template "Richiesta funzionalità".
-- **Vulnerabilità di sicurezza**: NON aprire una issue pubblica — segui
+- **Bugs**: include steps to reproduce, expected and actual behavior, version
+  and operating system.
+- **Ideas / requests**: describe the feature and the use case behind it.
+- **Security vulnerabilities**: do NOT open a public issue — follow
   [`SECURITY.md`](SECURITY.md).
 
-## Build e test (per chi è autorizzato)
+## Build and test (for authorized contributors)
 
 ```bash
 cargo build --release          # core + CLI + GUI
-cargo test -p axcrypt-core     # suite del core
-cargo fmt --all                # formattazione
-cargo clippy -p axcrypt-core   # lint
+cargo test -p axcrypt-core     # core test suite
+cargo fmt --all                # formatting
+cargo clippy -p axcrypt-core   # lints
 ```

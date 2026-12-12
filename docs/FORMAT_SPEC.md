@@ -1,236 +1,240 @@
-# Specifica del formato `.axc` (AXCrypt Archive)
+# `.axc` format specification (AXCrypt Archive)
 
-Versione formato: **4** (scritta dalla 0.6.0). La **v3** resta leggibile.
-Magic: `AXCRYPT4` (v4), `AXCRYPT3` (v3, solo lettura).
+Format version: **4** (written since 1.0.1). **v3** remains readable.
+Magic: `AXCRYPT4` (v4), `AXCRYPT3` (v3, read-only).
 
-> Tutti gli interi sono **little-endian**. Tutte le primitive crittografiche
-> sono standard e verificate: nessun algoritmo inventato in casa. La sicurezza
-> deriva **interamente dalla chiave** (principio di Kerckhoffs), non dalla
-> segretezza del formato. Questo documento è pubblico di proposito.
+> All integers are **little-endian**. All cryptographic primitives are
+> standard and well reviewed: no home-made algorithms. Security comes
+> **entirely from the key** (Kerckhoffs's principle), not from keeping the
+> format secret. This document is public on purpose.
 
-## Novità della v4
+## What is new in v4
 
-- **Codifica binaria propria** (niente serde/bincode): layout documentato qui
-  sotto, decoder difensivo (limiti su ogni lunghezza, niente byte in eccesso).
-- **Indice compatto**: lunghezze a `u32` invece di `u64`, poi compresso con
-  zstd prima della cifratura.
-- **Data di modifica** dei file salvata e ripristinata in estrazione.
-- **Validazione rigida** prima della firma: header e footer a taglia fissa,
-  regione keyslot in posizione fissa, parametri Argon2id entro limiti massimi.
+- **Custom binary encoding** (no serde/bincode): layout documented below,
+  defensive decoder (limits on every length, no trailing bytes).
+- **Compact index**: `u32` lengths instead of `u64`, then compressed with zstd
+  before encryption.
+- File **modification time** stored and restored on extraction.
+- **Strict validation** before signature checks: fixed-size header and footer,
+  key slot region at a fixed position, Argon2id parameters within upper
+  bounds.
 
-Gli archivi v3 si aprono, si estraggono e accettano `changepw`/`addkey`/`rmkey`
-(restando v3). Ricrearli in v4 serve solo per avere le date di modifica.
+v3 archives can be opened, extracted and accept `changepw`/`addkey`/`rmkey`
+(staying v3). Recreating them as v4 is only needed to get modification times.
 
-## Cifratura a busta (envelope)
+## Envelope encryption
 
-Una **chiave master casuale** (MFK, 32 byte) cifra tutti i dati. La MFK non
-deriva dalla password: viene **avvolta** da una o più password/keyfile in una
-**regione keyslot**. Vantaggi:
+A **random master key** (MFK, 32 bytes) encrypts all the data. The MFK is not
+derived from the password: it is **wrapped** by one or more passwords/keyfiles
+in a **key slot region**. Benefits:
 
-- **Cambiare password è istantaneo**: si ri-avvolge solo la MFK (poche decine
-  di byte), senza ricomprimere né ricifrare i dati.
-- **Più chiavi d'accesso**: fino a 8 slot (password/keyfile diversi) aprono lo
-  stesso archivio (utile per una password di riserva).
+- **Changing the password is instant**: only the MFK (a few dozen bytes) is
+  re-wrapped, with no recompression or re-encryption of the data.
+- **Multiple access keys**: up to 8 slots (different passwords/keyfiles) open
+  the same archive (useful for a backup password).
 
 ---
 
-## 1. Primitive crittografiche
+## 1. Cryptographic primitives
 
-| Ruolo                         | Algoritmo                       |
+| Role                          | Algorithm                       |
 |-------------------------------|---------------------------------|
-| Derivazione KEK da password   | Argon2id                        |
-| Combinazione con keyfile      | BLAKE3 keyed-hash               |
-| Derivazione sottochiavi dati  | BLAKE3 derive_key (KDF)         |
-| Cifratura autenticata (AEAD)  | XChaCha20-Poly1305 (nonce 24 B) |
-| Hash per deduplicazione       | BLAKE3-256                      |
-| MAC lista keyslot             | BLAKE3 keyed-hash (chiave MFK)  |
-| Firma archivio                | Ed25519                         |
-| Compressione                  | zstd                            |
+| KEK derivation from password  | Argon2id                        |
+| Combination with keyfile      | BLAKE3 keyed hash               |
+| Data subkey derivation        | BLAKE3 derive_key (KDF)         |
+| Authenticated encryption      | XChaCha20-Poly1305 (24 B nonce) |
+| Deduplication hash            | BLAKE3-256                      |
+| Key slot list MAC             | BLAKE3 keyed hash (MFK as key)  |
+| Archive signature             | Ed25519                         |
+| Compression                   | zstd                            |
 
 ---
 
-## 2. Gerarchia delle chiavi
+## 2. Key hierarchy
 
 ```
-Chiave master dati (MFK)  ──► casuale, 32 byte, generata una volta
+Master data key (MFK)  ──► random, 32 bytes, generated once
         │
-        ├─ data_key  = derive_key("axcrypt v3 data key",  MFK)   cifra i blocchi
-        └─ index_key = derive_key("axcrypt v3 index key", MFK)   cifra l'indice
+        ├─ data_key  = derive_key("axcrypt v3 data key",  MFK)   encrypts the blocks
+        └─ index_key = derive_key("axcrypt v3 index key", MFK)   encrypts the index
 
-Per ogni keyslot i:
+For each key slot i:
    password ─► Argon2id(salt_i, params_i) ─► pw_key
                                                │  + keyfile (keyed_hash)
                                                ▼
-                                     KEK_i (key-encryption-key)
+                                     KEK_i (key-encryption key)
    wrapped_i = XChaCha20Poly1305.encrypt(KEK_i, nonce_i, aad = core header, MFK)
 ```
 
-Aprire = provare gli slot con (password+keyfile) finché uno decifra la MFK.
+Opening = trying the slots with (password + keyfile) until one decrypts the
+MFK.
 
-La **chiave di firma** Ed25519 è un'identità separata (`axcrypt keygen`),
-conservata dall'utente. La sua pubkey sta nell'header; la privata firma.
+The Ed25519 **signing key** is a separate identity (`axcrypt keygen`) kept by
+the user. Its public key is stored in the header; the private key signs.
 
 ---
 
-## 3. Layout del file
+## 3. File layout
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ MAGIC (8) + u32 len + CoreHeader (immutabile, AAD, firmato)   │
+│ MAGIC (8) + u32 len + CoreHeader (immutable, AAD, signed)     │
 ├──────────────────────────────────────────────────────────────┤
-│ Regione Keyslot (dimensione fissa, RISCRIVIBILE, non firmata) │
+│ Key slot region (fixed size, REWRITABLE, not signed)          │
 ├──────────────────────────────────────────────────────────────┤
-│ Chunk Stream       (ChunkRecord cifrati con data_key)         │
+│ Chunk Stream       (ChunkRecords encrypted with data_key)     │
 ├──────────────────────────────────────────────────────────────┤
-│ Encrypted Index    (catalogo file, cifrato con index_key)     │
+│ Encrypted Index    (file catalog, encrypted with index_key)   │
 ├──────────────────────────────────────────────────────────────┤
-│ Footer             (offset e conteggi, in chiaro)             │
+│ Footer             (offsets and counts, in clear)             │
 ├──────────────────────────────────────────────────────────────┤
 │ Signature          (Ed25519, 64 B)                            │
 └──────────────────────────────────────────────────────────────┘
 ```
 
-### 3.0 Codifica binaria
+### 3.0 Binary encoding
 
-Interi little-endian; array a taglia fissa scritti grezzi; sequenze e stringhe
-(UTF-8) precedute dalla lunghezza: **`u32` in v4**, `u64` in v3 (il layout v3 è
-quello che produceva bincode 1.x, ora decodificato a mano). Il decoder rifiuta
-lunghezze che superano i byte rimasti, dati troncati e byte in eccesso.
+Little-endian integers; fixed-size arrays written raw; sequences and strings
+(UTF-8) prefixed by their length: **`u32` in v4**, `u64` in v3 (the v3 layout
+is the one bincode 1.x produced, now decoded by hand). The decoder rejects
+lengths larger than the remaining bytes, truncated data and trailing bytes.
 
-### 3.1 CoreHeader (immutabile)
+### 3.1 CoreHeader (immutable)
 
 `format_version(u16)`, `flags(u32)`, `aead/compress/kdf algo (u8)`,
 `cdc_min/avg/max (u32)`, `signer_pubkey[32]`, `archive_id[16]`,
 `slot_region_start(u64)`, `slot_region_len(u64)`.
 
-Tutti i campi sono a dimensione fissa: il corpo è sempre di **85 byte** (v3 e
-v4), quindi `slot_region_start = 8 + 4 + 85 = 97` senza dipendenze circolari.
-Il corpo serializzato è l'**AAD** per dati, indice e wrapping degli slot.
+All fields have a fixed size: the body is always **85 bytes** (v3 and v4), so
+`slot_region_start = 8 + 4 + 85 = 97` with no circular dependency. The
+serialized body is the **AAD** for data, index and slot wrapping.
 
-In lettura (prima ancora di verificare la firma) si rifiutano: magic
-sconosciuto, `u32 len` diverso da 85, `format_version` incoerente col magic,
-algoritmi sconosciuti, `slot_region_start`/`slot_region_len` diversi dai valori
-fissi.
+When reading (even before verifying the signature) the following are
+rejected: unknown magic, `u32 len` other than 85, `format_version` not matching
+the magic, unknown algorithms, `slot_region_start`/`slot_region_len` other than
+the fixed values.
 
-### 3.2 Regione Keyslot (dimensione fissa, riscrivibile)
+### 3.2 Key slot region (fixed size, rewritable)
 
-`MAX_SLOTS = 8` slot riservati + MAC finale (32 B). Ogni slot (99 B):
+`MAX_SLOTS = 8` reserved slots + a trailing MAC (32 B). Each slot (99 B):
 
-| Campo          | Tipo        |
+| Field          | Type        |
 |----------------|-------------|
 | `used`         | `u8`        |
 | `argon_mem_kib`| `u32`       |
 | `argon_iters`  | `u32`       |
 | `argon_lanes`  | `u8`        |
-| `flags`        | `u8` (bit0 = keyfile richiesto) |
+| `flags`        | `u8` (bit0 = keyfile required) |
 | `salt`         | `[u8;16]`   |
 | `nonce`        | `[u8;24]`   |
 | `wrapped`      | `[u8;48]`   (MFK 32 + tag 16) |
 
-I parametri Argon2id sono in chiaro e non autenticabili prima del KDF, quindi
-hanno limiti massimi: `argon_mem_kib ≤ 4 GiB`, `1 ≤ argon_iters ≤ 32`,
-`1 ≤ argon_lanes ≤ 16`. Uno slot fuori limite (danneggiato) viene saltato:
-un bit alterato non può chiedere decine di GiB di RAM o ore di calcolo.
+Argon2id parameters are in clear and cannot be authenticated before the KDF,
+so they have upper bounds: `argon_mem_kib ≤ 4 GiB`, `1 ≤ argon_iters ≤ 32`,
+`1 ≤ argon_lanes ≤ 16`. An out-of-bounds (damaged) slot is skipped: a flipped
+bit cannot request tens of GiB of RAM or hours of computation.
 
-`MAC = BLAKE3::keyed_hash(MFK, byte_di_tutti_gli_slot)`: una volta recuperata la
-MFK da uno slot valido, il MAC rileva manomissioni della lista d'accesso.
+`MAC = BLAKE3::keyed_hash(MFK, bytes_of_all_slots)`: once the MFK is recovered
+from a valid slot, the MAC detects tampering with the access list.
 
-Essendo a dimensione fissa e subito dopo l'header, la regione si **riscrive sul
-posto** (cambia password / aggiungi / togli chiave) senza spostare i dati.
+Since it has a fixed size and sits right after the header, the region is
+**rewritten in place** (change password / add / remove key) without moving the
+data.
 
 ### 3.3 ChunkRecord
 
 ```
-[ nonce(24) ][ ct_len(u32) ][ ciphertext (tag incluso) ]
+[ nonce(24) ][ ct_len(u32) ][ ciphertext (tag included) ]
 ```
 `ciphertext = XChaCha20Poly1305.encrypt(data_key, nonce, aad = core||archive_id||index, [flag||payload])`
-con `flag` 0x01 = zstd, 0x00 = grezzo (blocchi incomprimibili). Blocchi
-deduplicati per BLAKE3: un blocco uguale è memorizzato una sola volta.
+with `flag` 0x01 = zstd, 0x00 = raw (incompressible blocks). Blocks are
+deduplicated by BLAKE3: an identical block is stored only once.
 
 ### 3.4 Encrypted Index
 
-Record come i blocchi: `[nonce(24)][ct_len(u32)][ciphertext]`, cifrato con
-`index_key` (aad = core||"INDEX"). Nessun nome file è leggibile senza chiave.
+Records like the blocks: `[nonce(24)][ct_len(u32)][ciphertext]`, encrypted with
+`index_key` (aad = core||"INDEX"). No file name is readable without the key.
 
-Plaintext **v4** = `[flag] || payload` (flag 0x01 zstd, 0x00 grezzo) dove il
-payload è:
+**v4** plaintext = `[flag] || payload` (flag 0x01 zstd, 0x00 raw) where the
+payload is:
 
 ```
 u32 n_entries
-  per ogni voce:
+  for each entry:
     u32 len + path (UTF-8)
     u64 size
     u32 mode
     u8  has_mtime  (0 | 1)
-    [i64 mtime_secs, u32 mtime_nanos]   se has_mtime = 1
+    [i64 mtime_secs, u32 mtime_nanos]   if has_mtime = 1
     u32 n_chunks + u64 chunk_id × n
-    [u8;32] blake3 del file
+    [u8;32] blake3 of the file
 u32 n_offsets + u64 chunk_offset × n
 ```
 
-Plaintext **v3**: stessa struttura con lunghezze `u64`, senza `has_mtime`/mtime
-e senza flag di compressione.
+**v3** plaintext: same structure with `u64` lengths, without `has_mtime`/mtime
+and without the compression flag.
 
 ### 3.5 Footer
 
 `chunk_count`, `chunk_stream_off`, `index_off`, `index_ct_len`,
-`total_orig_size` (5 × `u64` = **40 byte**, v3 e v4), poi `u32 len` (deve
-valere 40) e `FOOTER_MAGIC = "AXCF"`.
+`total_orig_size` (5 × `u64` = **40 bytes**, v3 and v4), then `u32 len` (must
+be 40) and `FOOTER_MAGIC = "AXCF"`.
 
 ### 3.6 Signature
 
-`Ed25519.sign(signer_privkey, BLAKE3(file SENZA la regione keyslot e SENZA la
-firma))`. Firmare escludendo i keyslot fa sì che cambiare password o le chiavi
-d'accesso **non invalidi la firma**: la firma autentica *i dati e la struttura*,
-mentre ogni keyslot è autenticato per conto suo (AEAD) e la lista è coperta dal
-MAC con la MFK. In verifica si può richiedere una `signer_pubkey` attesa
-(`--trust`) per rifiutare archivi altrui.
+`Ed25519.sign(signer_privkey, BLAKE3(file WITHOUT the key slot region and
+WITHOUT the signature))`. Excluding the key slots from the signature means that
+changing the password or the access keys **does not invalidate the
+signature**: the signature authenticates *the data and the structure*, while
+each key slot is authenticated on its own (AEAD) and the list is covered by the
+MFK-keyed MAC. During verification an expected `signer_pubkey` can be required
+(`--trust`) to reject other people's archives.
 
 ---
 
-## 4. Operazioni
+## 4. Operations
 
-- **PACK**: genera MFK e archive_id → scrive CoreHeader → crea slot 0 da
-  (password+keyfile) → deriva data/index key → chunking (parallelo) → dedup →
-  compressione+cifratura blocchi (parallelo) → indice cifrato → footer → firma.
-- **UNPACK**: verifica firma (+trust) → apre uno slot → MFK → data/index key →
-  legge footer → decifra blocchi → ricostruisce e verifica BLAKE3 di ogni file
-  → scrive → ripristina la data di modifica (v4).
-- **CHANGEPW / ADDKEY / RMKEY**: aprono uno slot per recuperare la MFK, poi
-  riscrivono **solo** la regione keyslot sul posto. Nessuna ricifratura dei
-  dati, firma intatta. Non si può rimuovere l'ultimo slot.
-
----
-
-## 5. Note di sicurezza
-
-- **Ordine comprimi-poi-cifra**: corretto; dati cifrati sono incomprimibili.
-- **Attacco realistico**: non si rompe XChaCha20/Argon2id, si indovina la
-  password. Difesa: Argon2id pesante (default ~1 GiB) + keyfile da 256 bit.
-- **Firma vs keyslot**: la firma non copre i keyslot; un attaccante senza una
-  chiave valida non può aggiungere uno slot (serve la MFK), e togliere/alterare
-  slot è rilevato dal MAC all'apertura. Resta un possibile disturbo (DoS) sulla
-  sola lista d'accesso: accettabile per uso personale, documentato.
-- **Zeroize**: MFK, KEK, password e chiavi derivate vengono azzerate dopo l'uso.
-- **Side-channel di compressione** (CRIME/BREACH): non si applica all'uso
-  offline e non adattivo; nota da ricordare se un giorno si aggiunge una
-  modalità di rete.
+- **PACK**: generate MFK and archive_id → write CoreHeader → create slot 0
+  from (password + keyfile) → derive data/index keys → chunking (parallel) →
+  dedup → block compression + encryption (parallel) → encrypted index →
+  footer → signature.
+- **UNPACK**: verify signature (+ trust) → open a slot → MFK → data/index
+  keys → read footer → decrypt blocks → rebuild and verify the BLAKE3 of each
+  file → write → restore the modification time (v4).
+- **CHANGEPW / ADDKEY / RMKEY**: open a slot to recover the MFK, then rewrite
+  **only** the key slot region in place. No data re-encryption, signature
+  intact. The last slot cannot be removed.
 
 ---
 
-## 6. Streaming (v0.3)
+## 5. Security notes
 
-Pack e unpack lavorano **a memoria limitata**: un blocco alla volta, chunking
-incrementale (FastCDC StreamCDC) e accesso casuale ai blocchi tramite la tabella
-`chunk_offsets` nell'indice. Il picco di RAM resta costante (decine di MB) a
-prescindere dalla dimensione dell'archivio, quindi regge input più grandi della
-memoria disponibile. Misurato: ~25 MB di picco sia con 200 MB sia con 1 GB di
-input.
+- **Compress-then-encrypt order**: correct; encrypted data is incompressible.
+- **Realistic attack**: nobody breaks XChaCha20/Argon2id, they guess the
+  password. Defense: heavy Argon2id (default ~1 GiB) + a 256-bit keyfile.
+- **Signature vs key slots**: the signature does not cover the key slots; an
+  attacker without a valid key cannot add a slot (the MFK is required), and
+  removing/altering slots is detected by the MAC on opening. A possible
+  disruption (DoS) of the access list alone remains: acceptable for personal
+  use, and documented.
+- **Zeroize**: MFK, KEK, passwords and derived keys are zeroed after use.
+- **Compression side channels** (CRIME/BREACH): they do not apply to offline,
+  non-adaptive use; worth remembering if a network mode is ever added.
 
-## 7. Test di robustezza
+---
 
-La suite del core verifica che **ogni** byte alterato (inizio e fine del file
-più campioni casuali) e **ogni** troncamento producano un errore pulito, senza
-panico né allocazioni eccessive, e che la fixture v3 reale
-(`crates/core/tests/fixtures/`) continui ad aprirsi, estrarsi, cambiare password
-e ripararsi con il suo `.rec`.
+## 6. Streaming
+
+Pack and unpack work **with bounded memory**: one block at a time,
+incremental chunking (FastCDC StreamCDC) and random access to blocks through
+the `chunk_offsets` table in the index. Peak RAM stays constant (tens of MB)
+regardless of archive size, so inputs larger than available memory are
+handled. Measured: ~25 MB peak with both 200 MB and 1 GB of input.
+
+## 7. Robustness tests
+
+The core test suite verifies that **every** altered byte (start and end of the
+file plus random samples) and **every** truncation produce a clean error, with
+no panic or excessive allocation, and that the real v3 fixture
+(`crates/core/tests/fixtures/`) still opens, extracts, changes password and
+repairs with its `.rec`.

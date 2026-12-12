@@ -1,110 +1,115 @@
-# Packing e firma dei binari
+# Packing and signing the binaries
 
-Dalla versione 0.6.1 la pipeline di release può **comprimere** gli eseguibili
-con UPX e **firmarli** con una firma Authenticode. Entrambi i passi sono
-opzionali e la build funziona anche senza.
+Since version 1.0.1 the release pipeline can **compress** the executables with
+UPX and **sign** them with an Authenticode signature. Both steps are optional
+and the build works without them.
 
-## Perché (e perché con cautela)
+## Why (and why carefully)
 
-- **UPX** riduce la dimensione del binario e rende meno immediato leggerne il
-  codice. Non è una protezione crittografica: la sicurezza di AXCrypt sta nella
-  chiave, non nella segretezza del formato (che è pubblico).
-- **Problema**: i file compressi con UPX sono spesso segnalati come sospetti
-  dagli antivirus (falsi positivi). Per un software di cifratura è un danno.
-- **La firma Authenticode** risolve gran parte del problema: lega il binario a
-  un'identità verificata, riduce i falsi positivi e toglie l'avviso di "editore
-  sconosciuto" di SmartScreen. Per questo packing e firma vanno **insieme**.
+- **UPX** reduces the binary size and makes its code less immediate to read.
+  It is not a cryptographic protection: AXCrypt's security lies in the key,
+  not in keeping the format secret (it is public).
+- **Problem**: UPX-compressed files are often flagged as suspicious by
+  antivirus software (false positives). For encryption software that is
+  harmful.
+- **An Authenticode signature** solves most of the problem: it ties the binary
+  to a verified identity, reduces false positives and removes SmartScreen's
+  "unknown publisher" warning. That is why packing and signing go
+  **together**.
 
-In `release.yml` **packing e firma viaggiano insieme**: la compressione UPX
-viene eseguita solo quando è configurato un certificato (secret
-`SIGN_PFX_BASE64`). Senza certificato la release esce con binari **puliti**
-(non compressi, non firmati), evitando così un binario compresso ma non
-firmato, che gli antivirus segnalerebbero spesso come sospetto.
+In `release.yml` **packing and signing go together**: UPX compression runs only
+when a certificate is configured (`SIGN_PFX_BASE64` secret). Without a
+certificate the release ships **clean** binaries (not compressed, not signed),
+avoiding a compressed but unsigned binary that antivirus software would often
+flag as suspicious.
 
-Ordine della pipeline, quando il certificato è presente:
+Pipeline order, when the certificate is present:
 
 ```
 cargo build --release   →   pack.ps1 (UPX)   →   sign.ps1 (exe)
                         →   ISCC (installer)  →   sign.ps1 (installer)
 ```
 
-Si comprime **prima** e si firma **dopo**: UPX non può comprimere un file già
-firmato senza invalidarne la firma. In locale puoi comunque lanciare `pack.ps1`
-e `sign.ps1` a mano in quest'ordine per provarli.
+Compress **first** and sign **after**: UPX cannot compress an already signed
+file without invalidating its signature. Locally you can still run `pack.ps1`
+and `sign.ps1` by hand in this order to try them.
 
-## Script
+## Scripts
 
-| Script | Cosa fa |
-|--------|---------|
-| `installer/pack.ps1` | comprime gli `.exe` con UPX (idempotente) |
-| `installer/sign.ps1` | firma Authenticode (SHA-256 + timestamp RFC-3161) |
-| `installer/make-test-cert.ps1` | crea un certificato self-signed per i test locali |
+| Script | What it does |
+|--------|--------------|
+| `installer/pack.ps1` | compresses the `.exe` files with UPX (idempotent) |
+| `installer/sign.ps1` | Authenticode signature (SHA-256 + RFC 3161 timestamp) |
+| `installer/make-test-cert.ps1` | creates a self-signed certificate for local tests |
 
-`sign.ps1` sceglie il backend dalle variabili d'ambiente:
+`sign.ps1` picks its backend from environment variables:
 
-- `PFX_BASE64` (+ `PFX_PASSWORD`): un certificato `.pfx` passato come base64.
-  È il percorso usato dalla CI tramite i secret di GitHub.
-- `CERT_THUMBPRINT`: un certificato già presente in `CurrentUser\My` (comodo in
-  locale con un self-signed).
-- Nessuna delle due: la firma viene **saltata** con un avviso (la build non
-  fallisce). Con `-Require` l'assenza diventa un errore.
+- `PFX_BASE64` (+ `PFX_PASSWORD`): a `.pfx` certificate passed as base64. This
+  is the path used by CI through GitHub secrets.
+- `CERT_THUMBPRINT`: a certificate already present in `CurrentUser\My` (handy
+  locally with a self-signed certificate).
+- Neither: signing is **skipped** with a warning (the build does not fail).
+  With `-Require`, a missing certificate becomes an error.
 
-## Provare tutto in locale (certificato self-signed)
+## Trying everything locally (self-signed certificate)
 
-Un self-signed verifica che la pipeline funzioni, ma **non** toglie l'avviso di
-SmartScreen sugli altri PC (lì il certificato non è fidato).
+A self-signed certificate verifies that the pipeline works, but it does **not**
+remove the SmartScreen warning on other PCs (the certificate is not trusted
+there).
 
 ```powershell
-cd I:\Archiviatore-cifrato
+cd AXCrypt
 cargo build --release
 
-# 1) crea il certificato di test e copia il thumbprint che stampa
+# 1) create the test certificate and copy the thumbprint it prints
 pwsh installer\make-test-cert.ps1
 $env:CERT_THUMBPRINT = "<thumbprint>"
 
-# 2) comprimi e firma
+# 2) compress and sign
 pwsh installer\pack.ps1 -Files target\release\axcrypt.exe,target\release\axcrypt-gui.exe
 pwsh installer\sign.ps1 -Files target\release\axcrypt.exe,target\release\axcrypt-gui.exe
 ```
 
-Per vedere la firma: tasto destro sul file → Proprietà → scheda "Firme digitali".
+To see the signature: right-click the file → Properties → "Digital Signatures"
+tab.
 
-## Firmare in release (certificato vero)
+## Signing releases (real certificate)
 
-1. Procurati un certificato di **code signing** (vedi sotto) ed esportalo come
-   `.pfx`.
-2. Codificalo in base64 e aggiungilo ai secret del repository:
+1. Get a **code signing** certificate (see below) and export it as `.pfx`.
+2. Encode it in base64 and add it to the repository secrets:
    ```powershell
    [Convert]::ToBase64String([IO.File]::ReadAllBytes("cert.pfx")) | Set-Clipboard
    ```
-   In GitHub: **Settings → Secrets and variables → Actions → New repository secret**
-   - `SIGN_PFX_BASE64` = la stringa base64
-   - `SIGN_PFX_PASSWORD` = la password del `.pfx`
-3. Al prossimo tag `v*`, `release.yml` firma automaticamente i due `.exe` e
-   l'installer. Senza i secret, la release esce ugualmente ma non firmata.
+   On GitHub: **Settings → Secrets and variables → Actions → New repository secret**
+   - `SIGN_PFX_BASE64` = the base64 string
+   - `SIGN_PFX_PASSWORD` = the `.pfx` password
+3. On the next `v*` tag, `release.yml` automatically signs the two `.exe` files
+   and the installer. Without the secrets, the release is still published, but
+   unsigned.
 
-> Tieni il `.pfx` e la sua password fuori dal repository. Sono già coperti da
-> `.gitignore` (`*.pfx`), ma non committarli mai.
+> Keep the `.pfx` and its password out of the repository. They are already
+> covered by `.gitignore` (`*.pfx`), but never commit them.
 
-## Che certificato serve
+## Which certificate you need
 
-| Tipo | Toglie l'avviso SmartScreen | Note |
-|------|------------------------------|------|
-| **Self-signed** | No | solo per test locali |
-| **OV** (Organization Validation) | Sì, dopo che il file si è fatto una "reputazione" | il più comune |
-| **EV** (Extended Validation) | Sì, subito | reputazione immediata, costo maggiore |
+| Type | Removes the SmartScreen warning | Notes |
+|------|---------------------------------|-------|
+| **Self-signed** | No | local tests only |
+| **OV** (Organization Validation) | Yes, once the file has built up "reputation" | the most common |
+| **EV** (Extended Validation) | Yes, immediately | immediate reputation, higher cost |
 
-Dal 2023 i certificati OV/EV non sono più esportabili come semplice `.pfx`: la
-chiave privata deve stare su un token hardware o in un HSM cloud. Due strade
-pratiche:
+Since 2023, OV/EV certificates can no longer be exported as a plain `.pfx`: the
+private key must live on a hardware token or in a cloud HSM. Two practical
+options:
 
-- **Azure Trusted Signing** (Microsoft): firma nel cloud, a consumo, economica.
-  È l'opzione più adatta alla CI. Al posto del `.pfx` si usa l'action
-  `azure/trusted-signing-action`; `release.yml` andrebbe adattato aggiungendo
-  quel passo al posto della chiamata a `sign.ps1` per gli exe.
-- **CA commerciale** (DigiCert, Sectigo, SSL.com, ...): emettono OV/EV con token
-  o servizio di firma cloud (es. DigiCert KeyLocker, SSL.com eSigner), che
-  espongono anch'essi una `signtool` compatibile.
+- **Azure Trusted Signing** (Microsoft): cloud signing, pay-as-you-go,
+  inexpensive. It is the option best suited to CI. Instead of the `.pfx` it
+  uses the `azure/trusted-signing-action`; `release.yml` would need that step
+  in place of the `sign.ps1` call for the executables.
+- **Commercial CA** (DigiCert, Sectigo, SSL.com, ...): they issue OV/EV
+  certificates with a token or a cloud signing service (for example DigiCert
+  KeyLocker, SSL.com eSigner), which also expose a `signtool`-compatible
+  interface.
 
-Finché non hai un certificato vero, la pipeline resta pronta: basta che un
-giorno aggiungi i secret e il prossimo tag produce una release firmata.
+Until you have a real certificate, the pipeline stays ready: add the secrets
+one day and the next tag produces a signed release.

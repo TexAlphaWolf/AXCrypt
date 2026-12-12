@@ -1,40 +1,42 @@
-# Politica di sicurezza
+# Security policy
 
-## Versioni supportate
+## Supported versions
 
-| Versione | Supportata |
-|----------|------------|
-| 0.6.x    | ✅         |
-| 0.5.x    | ⚠️ solo correzioni critiche |
-| < 0.5    | ❌         |
+| Version | Supported |
+|---------|-----------|
+| 1.1.x   | ✅         |
+| 1.0.x   | ⚠️ critical fixes only |
+| < 1.0   | ❌         |
 
-## Segnalare una vulnerabilità
+## Reporting a vulnerability
 
-**Non aprire una issue pubblica per le vulnerabilità di sicurezza.**
+**Do not open a public issue for security vulnerabilities.**
 
-Usa la segnalazione privata di GitHub: scheda **Security → Report a vulnerability**
-(GitHub Private Vulnerability Reporting). In alternativa, contatta in privato il
-titolare del progetto.
+Use GitHub's private reporting: **Security → Report a vulnerability** tab
+(GitHub Private Vulnerability Reporting). Alternatively, contact the project
+owner privately.
 
-Nella segnalazione indica:
+In the report, include:
 
-- una descrizione del problema e del possibile impatto;
-- i passi per riprodurlo (proof-of-concept se possibile);
-- la versione interessata e l'ambiente.
+- a description of the problem and its possible impact;
+- the steps to reproduce it (a proof of concept if possible);
+- the affected version and environment.
 
-Tempi indicativi: presa in carico entro pochi giorni, aggiornamenti periodici
-fino alla risoluzione.
+Indicative timing: acknowledgment within a few days, periodic updates until
+resolution.
 
-## Ambito
+## Scope
 
-AXCrypt usa primitive crittografiche standard e verificate (XChaCha20-Poly1305,
-Argon2id, Ed25519, BLAKE3). Sono particolarmente graditi i report su:
+AXCrypt uses standard, well-reviewed cryptographic primitives
+(XChaCha20-Poly1305, Argon2id, Ed25519, BLAKE3). Reports are especially welcome
+on:
 
-- errori nella costruzione del formato o nell'uso dell'AEAD (nonce, AAD, tag);
-- problemi nella derivazione o gestione delle chiavi (keyslot, MFK, zeroize);
-- bug di parsing sfruttabili aprendo un archivio malevolo;
-- aggiramenti della verifica della firma o del controllo di integrità.
+- errors in the format construction or in the use of the AEAD (nonces, AAD,
+  tags);
+- problems in key derivation or handling (key slots, MFK, zeroize);
+- parsing bugs that can be exploited by opening a malicious archive;
+- bypasses of signature verification or integrity checks.
 
-Non rientrano nell'ambito: la robustezza di password deboli scelte dall'utente,
-attacchi che richiedono il possesso simultaneo di password e keyfile, e
-compromissioni del sistema operativo su cui gira il programma.
+Out of scope: the strength of weak passwords chosen by the user, attacks that
+require possessing both the password and the keyfile at the same time, and
+compromise of the operating system the program runs on.

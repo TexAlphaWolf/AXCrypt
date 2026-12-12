@@ -1,32 +1,32 @@
-# AXCrypt — archiviatore compresso e cifrato
+# AXCrypt — compressed and encrypted archiver
 
 [![CI](https://github.com/TexAlphaWolf/AXCrypt/actions/workflows/ci.yml/badge.svg)](https://github.com/TexAlphaWolf/AXCrypt/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/TexAlphaWolf/AXCrypt?color=ff8a18)](https://github.com/TexAlphaWolf/AXCrypt/releases)
 ![Rust](https://img.shields.io/badge/rust-stable%20MSVC-orange?logo=rust)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey?logo=windows)
-![License](https://img.shields.io/badge/license-proprietaria-red)
-![Tests](https://img.shields.io/badge/test-37%20passati-brightgreen)
+![License](https://img.shields.io/badge/license-proprietary-red)
+![Tests](https://img.shields.io/badge/tests-37%20passed-brightgreen)
 
-Archiviatore personale con **compressione** (deduplicazione a blocchi + zstd) e
-**cifratura autenticata** a due fattori (**password + keyfile**), con **firma**
-Ed25519 degli archivi. Formato proprietario `.axc`, aperto e documentato
+Personal archiver with **compression** (block deduplication + zstd) and
+two-factor **authenticated encryption** (**password + keyfile**), with Ed25519
+**signatures** on archives. Custom `.axc` format, open and documented
 (`docs/FORMAT_SPEC.md`).
 
-> **Importante, senza giri di parole.** Nessun algoritmo lossless comprime 1 TB
-> di dati arbitrari in pochi GB: lo vieta l'entropia di Shannon. Rapporti molto
-> alti si ottengono **solo** su dati ridondanti (backup con duplicati), grazie
-> alla deduplicazione. La cifratura usa primitive standard (XChaCha20-Poly1305,
-> Argon2id, Ed25519): la sicurezza sta nella **chiave**, non nella segretezza
-> del formato o nell'offuscamento del codice.
+> **Important, plainly stated.** No lossless algorithm can compress 1 TB of
+> arbitrary data into a few GB: Shannon entropy forbids it. Very high ratios
+> are possible **only** on redundant data (backups with duplicates), thanks to
+> deduplication. Encryption uses standard primitives (XChaCha20-Poly1305,
+> Argon2id, Ed25519): security lies in the **key**, not in keeping the format
+> secret or obfuscating the code.
 
-## Stato
+## Status
 
-v0.6 — core + CLI + **GUI** funzionanti, formato archivio **v4** (legge anche
-i v3). Features: **multithread** (rayon),
-**cifratura a busta** (cambio password istantaneo, più chiavi), **streaming**
-(pack/unpack a memoria limitata, ~25 MB di picco anche su archivi da 1 GB+),
-**recovery record** (parità Reed-Solomon), **date di modifica** preservate e
-interfaccia grafica egui/eframe.
+v1.1 — working core, CLI and **GUI**, archive format **v4** (v3 archives are
+still readable). Features: **multithreading** (rayon), **envelope encryption**
+(instant password change, multiple keys), **streaming** (memory-bounded
+pack/unpack, ~25 MB peak even on 1 GB+ archives), **recovery record**
+(Reed-Solomon parity), preserved **modification times** and an egui/eframe
+graphical interface.
 
 ### GUI
 
@@ -34,118 +34,123 @@ interfaccia grafica egui/eframe.
 cargo run --release -p axcrypt-gui
 ```
 
-Finestra con schede: Crea archivio, Estrai, Chiavi (identità/keyfile/cambio
-password/aggiungi/rimuovi chiave), Recupero (crea .rec / ripara). Le operazioni
-lunghe girano in background, l'interfaccia resta reattiva.
+A window with tabs: Create archive, Extract, Keys (identity/keyfile/change
+password/add/remove key) and Recovery (create `.rec` / repair). The archive
+input can be a single file or a whole folder. Long operations run in the
+background, so the interface stays responsive. The interface text is
+currently in Italian.
 
-![Interfaccia di AXCrypt](docs/gui-preview.png)
+![AXCrypt interface](docs/gui-preview.png)
 
 ## Download
 
-Le release su GitHub includono l'installer `AXCrypt-Setup.exe` e i due
-eseguibili. Dalla 0.6.1 i binari di release sono **compressi** (UPX) e, quando
-e' configurato un certificato, **firmati** (Authenticode). Dettagli su packing
-e firma: [`docs/SIGNING.md`](docs/SIGNING.md).
+GitHub releases include the `AXCrypt-Setup.exe` installer and the two
+executables. Since 1.0.1 release binaries are **compressed** (UPX) and
+**signed** (Authenticode) when a certificate is configured. Details on packing
+and signing: [`docs/SIGNING.md`](docs/SIGNING.md).
 
-## Requisiti di build (Windows)
+## Build requirements (Windows)
 
-Hai già i Build Tools MSVC con il workload C++. Manca **Rust**: installalo con
-rustup (una volta sola):
+You need the MSVC Build Tools with the C++ workload, and **Rust**. Install Rust
+with rustup (once):
 
 ```powershell
 winget install Rustlang.Rustup
 rustup default stable-x86_64-pc-windows-msvc
 ```
 
-Poi, dalla cartella del progetto:
+Then, from the project folder:
 
 ```powershell
 cargo build --release
 ```
 
-Il binario esce in `target\release\axcrypt.exe`.
+The binary is written to `target\release\axcrypt.exe`.
 
-## Uso rapido
+## Quick start
 
 ```powershell
-# 1) genera la tua identità di firma (una volta): crea la coppia di chiavi
-axcrypt keygen --out I:\chiavi\identity.axid
+# 1) generate your signing identity (once): creates the key pair
+axcrypt keygen --out I:\keys\identity.axid
 
-# 2) crea un keyfile da 256 bit da tenere sulla USB (una volta)
+# 2) create a 256-bit keyfile to keep on a USB drive (once)
 axcrypt makekeyfile --out E:\usb\keyfile.bin
 
-# 3) comprimi+cifra+firma una cartella
-axcrypt pack --identity I:\chiavi\identity.axid --keyfile E:\usb\keyfile.bin `
-             --input .\dati --output .\backup.axc
+# 3) compress + encrypt + sign a folder
+axcrypt pack --identity I:\keys\identity.axid --keyfile E:\usb\keyfile.bin `
+             --input .\data --output .\backup.axc
 
-# 4) elenca il contenuto (richiede password + keyfile)
+# 4) list the contents (requires password + keyfile)
 axcrypt list --keyfile E:\usb\keyfile.bin backup.axc
 
-# 5) estrai (verifica firma, poi decifra)
+# 5) extract (verifies the signature, then decrypts)
 axcrypt unpack --keyfile E:\usb\keyfile.bin `
-               --trust I:\chiavi\identity.axid.pub `
-               --input .\backup.axc --output .\ripristino
+               --trust I:\keys\identity.axid.pub `
+               --input .\backup.axc --output .\restore
 ```
 
-La password viene chiesta a video (input nascosto), non passa mai da riga di
-comando.
+The password is prompted on screen (hidden input) and never passed on the
+command line.
 
-### Gestione delle chiavi (istantanea, senza ricomprimere)
+### Key management (instant, no recompression)
 
 ```powershell
-# cambia la password di un archivio esistente
+# change the password of an existing archive
 axcrypt changepw .\backup.axc --keyfile E:\usb\keyfile.bin
 
-# aggiungi una seconda password/keyfile che apre lo stesso archivio
+# add a second password/keyfile that opens the same archive
 axcrypt addkey .\backup.axc --keyfile E:\usb\keyfile.bin
 
-# rimuovi una chiave d'accesso (serve una chiave valida che autorizzi)
+# remove an access key (a valid key is needed to authorize it)
 axcrypt rmkey .\backup.axc --keyfile E:\usb\keyfile.bin
 ```
 
-Opzioni utili: `--new-keyfile` per ruotare anche il keyfile in `changepw`/
-`addkey`; `--target-keyfile` in `rmkey` per indicare la chiave da togliere.
-Fino a 8 chiavi d'accesso per archivio; l'ultima non è rimovibile.
+Useful options: `--new-keyfile` to also rotate the keyfile in `changepw`/
+`addkey`; `--target-keyfile` in `rmkey` to choose the key to remove. Up to 8
+access keys per archive; the last one cannot be removed.
 
-### Recovery record (riparare archivi danneggiati)
+### Recovery record (repairing damaged archives)
 
-Crea un file `.rec` con parità Reed-Solomon: se parte dell'archivio si corrompe
-(settori danneggiati, errori di copia), lo ricostruisci.
+Create a `.rec` file with Reed-Solomon parity: if part of the archive gets
+corrupted (bad sectors, copy errors), you can rebuild it.
 
 ```powershell
-# crea il recovery record (ridondanza 10% = tollera ~10% di blocchi danneggiati)
+# create the recovery record (10% redundancy = tolerates ~10% damaged blocks)
 axcrypt protect .\backup.axc --redundancy 10
 
-# ripara un archivio danneggiato (scrive backup.axc.repaired)
+# repair a damaged archive (writes backup.axc.repaired)
 axcrypt repair .\backup.axc
 ```
 
-Il `.rec` è un file separato: tienilo accanto all'archivio (o su un altro
-supporto). L'archivio resta intatto e la firma valida. Più alta la ridondanza,
-più danni tollera, più grande il `.rec`.
+The `.rec` is a separate file: keep it next to the archive (or on another
+medium). The archive stays untouched and its signature valid. The higher the
+redundancy, the more damage it tolerates and the larger the `.rec`.
 
-Nota: dalla 0.5.1 il formato `.rec` è alla versione 2. Un `.rec` creato con la
-0.5.0 viene rifiutato: rigeneralo con `axcrypt protect` (l'archivio non cambia).
-I `.rec` v2 restano validi anche con la 0.6.
+Note: since 0.5.1 the `.rec` format is at version 2. A `.rec` created with
+0.5.0 is rejected: regenerate it with `axcrypt protect` (the archive does not
+change). v2 `.rec` files remain valid in 1.x.
 
-### Formato archivio
+### Archive format
 
-Dalla 0.6 gli archivi nuovi sono in formato **v4** (`AXCRYPT4`). Gli archivi v3
-creati con la 0.5.x si aprono ed estraggono normalmente, e cambio password e
-gestione chiavi funzionano anche su di essi. Per avere le date di modifica
-ripristinate in estrazione, ricrea l'archivio con la 0.6.
+Since 1.0.1 new archives use format **v4** (`AXCRYPT4`). v3 archives created
+with 0.5.x open and extract normally, and password change and key management
+work on them too. To get modification times restored on extraction, recreate
+the archive with 1.0.1 or later.
 
-## Sicurezza — cosa garantisce e cosa no
+## Security — what it guarantees and what it does not
 
-- **Riservatezza + integrità** di dati e metadati (nomi file inclusi): AEAD.
-- **Due fattori**: senza *sia* password *sia* keyfile, l'archivio non si apre.
-- **Autenticità**: `--trust` fa accettare solo archivi firmati dalla tua chiave.
-- Non protegge da: password debole (usa password lunga + keyfile), furto
-  simultaneo di password e USB, malware sul sistema mentre lavori in chiaro.
+- **Confidentiality + integrity** of data and metadata (file names included):
+  AEAD.
+- **Two factors**: without *both* password *and* keyfile, the archive does not
+  open.
+- **Authenticity**: `--trust` accepts only archives signed by your key.
+- It does not protect against: a weak password (use a long password + keyfile),
+  simultaneous theft of password and USB drive, or malware on the system while
+  you work on plaintext files.
 
-## Sviluppo
+## Development
 
-Prima di committare, formatta e controlla il codice (gli stessi controlli della CI):
+Before committing, format and check the code (the same checks as CI):
 
 ```powershell
 cargo fmt --all
@@ -153,46 +158,38 @@ cargo clippy -p axcrypt-core --release -- -D warnings
 cargo test -p axcrypt-core
 ```
 
-Per automatizzarli, attiva l'hook pre-commit incluso (una volta sola):
+To automate them, enable the included pre-commit hook (once):
 
 ```powershell
 git config core.hooksPath .githooks
 ```
 
-Da lì ogni `git commit` esegue `cargo fmt --check` e `cargo clippy` e si blocca
-se qualcosa non è a posto, così la CI non ti sorprende.
+From then on every `git commit` runs `cargo fmt --check` and `cargo clippy` and
+stops if something is wrong, so CI holds no surprises.
 
-## Pubblicazione e release
+## CI and releases
 
-Integrazione continua con GitHub Actions (vedi `.github/workflows/`):
+Continuous integration runs on GitHub Actions (see `.github/workflows/`):
 
-- **CI** (`ci.yml`): a ogni push/PR compila e testa il core su Linux, l'intero
-  workspace su Windows, e controlla formattazione e lint.
-- **Release** (`release.yml`): spingendo un tag `vX.Y.Z` compila i binari,
-  genera l'installer con Inno Setup e pubblica una Release con allegati
-  `AXCrypt-Setup.exe`, `axcrypt.exe`, `axcrypt-gui.exe`.
+- **CI** (`ci.yml`): on every push/PR it builds and tests the core on Linux and
+  the whole workspace on Windows, and checks formatting and lints.
+- **Release** (`release.yml`): pushing a `vX.Y.Z` tag builds the binaries,
+  creates the installer with Inno Setup and publishes a Release with
+  `AXCrypt-Setup.exe`, `axcrypt.exe` and `axcrypt-gui.exe` attached.
 
-Per pubblicare il progetto su GitHub:
+To publish a release, tag the release commit on `main` and push the tag:
 
 ```powershell
-cd I:\Archiviatore-cifrato
-git init
-git add .
-git commit -m "AXCrypt v0.5"
-git branch -M main
-git remote add origin https://github.com/TexAlphaWolf/AXCrypt.git
-git push -u origin main
-# per creare una release con installer:
-git tag v0.5.0
-git push --tags
+git tag -a v1.1.1 -m "v1.1.1"
+git push origin v1.1.1
 ```
 
-(Il `.gitignore` esclude già `target/`, le chiavi `*.axid`/`*.key`, i keyfile e
-gli archivi `*.axc`, così non finiscono per errore nel repository.)
+(`.gitignore` already excludes `target/`, `*.axid`/`*.key` keys, keyfiles and
+`*.axc` archives, so they do not end up in the repository by mistake.)
 
-## Licenza
+## License
 
-**Software proprietario. Copyright (c) 2026 Tessitore Luca ("TexAlphaWolf").
-Tutti i diritti riservati.** Vedi il file [`LICENSE`](LICENSE). Il codice è
-pubblicato a solo scopo di consultazione e valutazione: nessun diritto di uso,
-copia, modifica o distribuzione è concesso senza consenso scritto del titolare.
+**Proprietary software. Copyright (c) 2026 Tessitore Luca ("TexAlphaWolf").
+All rights reserved.** See the [`LICENSE`](LICENSE) file. The code is published
+for reference and evaluation only: no right to use, copy, modify or distribute
+it is granted without the written consent of the owner.
