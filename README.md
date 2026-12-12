@@ -5,7 +5,7 @@
 ![Rust](https://img.shields.io/badge/rust-stable%20MSVC-orange?logo=rust)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey?logo=windows)
 ![License](https://img.shields.io/badge/license-MIT-blue)
-![Tests](https://img.shields.io/badge/tests-37%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/tests-53%20passed-brightgreen)
 
 Personal archiver with **compression** (block deduplication + zstd) and
 two-factor **authenticated encryption** (**password + keyfile**), with Ed25519
