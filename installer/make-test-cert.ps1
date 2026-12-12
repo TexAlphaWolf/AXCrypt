@@ -1,20 +1,20 @@
 <#
 .SYNOPSIS
-    Crea un certificato di code signing SELF-SIGNED per provare in locale la
-    pipeline di firma. NON serve per la distribuzione.
+    Creates a SELF-SIGNED code signing certificate to test the signing
+    pipeline locally. NOT meant for distribution.
 
 .DESCRIPTION
-    Genera un certificato self-signed nello store CurrentUser\My e ne stampa il
-    thumbprint, da passare a sign.ps1 via la variabile CERT_THUMBPRINT.
+    Generates a self-signed certificate in the CurrentUser\My store and prints
+    its thumbprint, to pass to sign.ps1 through the CERT_THUMBPRINT variable.
 
-    Un certificato self-signed permette di verificare che firma e timestamp
-    funzionino, ma NON toglie l'avviso di SmartScreen sugli altri PC: lì il
-    certificato non è fidato. Per la distribuzione serve un certificato emesso
-    da una CA pubblica (vedi docs/SIGNING.md).
+    A self-signed certificate lets you check that signing and timestamping
+    work, but it does NOT remove the SmartScreen warning on other PCs: there
+    the certificate is not trusted. Distribution needs a certificate issued by
+    a public CA (see docs/SIGNING.md).
 
 .EXAMPLE
     pwsh installer\make-test-cert.ps1
-    $env:CERT_THUMBPRINT = "<thumbprint stampato>"
+    $env:CERT_THUMBPRINT = "<printed thumbprint>"
     pwsh installer\sign.ps1 -Files target\release\axcrypt.exe
 #>
 [CmdletBinding()]
@@ -35,15 +35,15 @@ $cert = New-SelfSignedCertificate `
     -HashAlgorithm SHA256
 
 Write-Host ""
-Write-Host "Certificato self-signed creato (solo per test locali)."
+Write-Host "Self-signed certificate created (for local tests only)."
 Write-Host "  Subject   : $($cert.Subject)"
 Write-Host "  Thumbprint: $($cert.Thumbprint)"
-Write-Host "  Scadenza  : $($cert.NotAfter.ToString('yyyy-MM-dd'))"
+Write-Host "  Expires   : $($cert.NotAfter.ToString('yyyy-MM-dd'))"
 Write-Host ""
-Write-Host "Per firmare con questo certificato:"
+Write-Host "To sign with this certificate:"
 Write-Host "  `$env:CERT_THUMBPRINT = '$($cert.Thumbprint)'"
 Write-Host "  pwsh installer\sign.ps1 -Files target\release\axcrypt.exe,target\release\axcrypt-gui.exe"
 Write-Host ""
-Write-Host "Per esportarlo come .pfx (es. per i secret della CI):"
-Write-Host "  `$pw = ConvertTo-SecureString 'password-forte' -AsPlainText -Force"
+Write-Host "To export it as .pfx (e.g. for the CI secrets):"
+Write-Host "  `$pw = ConvertTo-SecureString 'strong-password' -AsPlainText -Force"
 Write-Host "  Export-PfxCertificate -Cert 'Cert:\CurrentUser\My\$($cert.Thumbprint)' -FilePath test.pfx -Password `$pw"

@@ -25,6 +25,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 - All source code comments are now in English, and the core's own error
   messages and diagnostic details are English. Test fixtures are unchanged.
+- The Windows installer is now in English by default, with Italian available,
+  and the installer scripts, Git hook, workflow step names and repository
+  config files are commented in English.
 - The archive format is unchanged; all compatibility tests still pass.
 - `SECURITY.md`: 1.2.x is now the supported line, 1.1.x gets critical fixes
   only.

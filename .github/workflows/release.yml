@@ -7,14 +7,14 @@ permissions:
   contents: write
 env:
   CARGO_TERM_COLOR: always
-  # Certificato di firma Authenticode (opzionale). Se i secret non sono
-  # impostati, firma E compressione vengono saltate: la release esce con
-  # binari puliti (non compressi, non firmati). Packing e firma viaggiano
-  # insieme di proposito: un binario compresso ma non firmato verrebbe spesso
-  # segnalato come sospetto dagli antivirus.
-  # Per attivarli, imposta in Settings -> Secrets and variables -> Actions:
-  #   SIGN_PFX_BASE64   = contenuto del .pfx codificato in base64
-  #   SIGN_PFX_PASSWORD = password del .pfx
+  # Authenticode signing certificate (optional). If the secrets are not set,
+  # both signing AND compression are skipped: the release ships plain
+  # binaries (not compressed, not signed). Packing and signing go together on
+  # purpose: a compressed but unsigned binary would often be flagged as
+  # suspicious by antivirus software.
+  # To enable them, set in Settings -> Secrets and variables -> Actions:
+  #   SIGN_PFX_BASE64   = contents of the .pfx, base64-encoded
+  #   SIGN_PFX_PASSWORD = password of the .pfx
   PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
   PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
 jobs:
@@ -28,36 +28,36 @@ jobs:
       - name: Build release
         run: cargo build --release --workspace
 
-      - name: Versione dal tag
+      - name: Version from tag
         id: ver
         shell: pwsh
         run: |
           $v = "${{ github.ref_name }}".TrimStart('v')
           "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      # UPX solo se c'e' un certificato: senza firma non si comprime (evita i
-      # falsi positivi degli antivirus sui binari compressi).
-      - name: Comprimi i binari (UPX, solo se firmati)
+      # UPX only when a certificate is available: without signing nothing is
+      # compressed (avoids antivirus false positives on packed binaries).
+      - name: Compress binaries (UPX, only when signed)
         if: env.PFX_BASE64 != ''
         shell: pwsh
         run: |
           choco install upx --no-progress -y
           pwsh installer\pack.ps1 -Files target\release\axcrypt.exe,target\release\axcrypt-gui.exe
 
-      - name: Firma i binari (Authenticode, se configurato)
+      - name: Sign binaries (Authenticode, if configured)
         shell: pwsh
         run: pwsh installer\sign.ps1 -Files target\release\axcrypt.exe,target\release\axcrypt-gui.exe
 
-      - name: Installa Inno Setup
+      - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
-      - name: Compila l'installer
+      - name: Build the installer
         run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=${{ steps.ver.outputs.version }} installer\axcrypt.iss'
 
-      - name: Firma l'installer (Authenticode, se configurato)
+      - name: Sign the installer (Authenticode, if configured)
         shell: pwsh
         run: pwsh installer\sign.ps1 -Files installer\Output\AXCrypt-Setup.exe
 
-      - name: Prepara gli artefatti
+      - name: Prepare artifacts
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null

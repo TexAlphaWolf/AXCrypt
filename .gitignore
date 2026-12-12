@@ -3,19 +3,19 @@
 **/target
 Cargo.lock.bak
 
-# Chiavi e segreti (NB: niente "identity.*", escluderebbe il sorgente identity.rs)
+# Keys and secrets (note: no "identity.*", it would exclude the identity.rs source)
 *.key
 *.keyfile
 *.axid
 *.axid.pub
 keyfile.bin
 
-# Certificati di firma (code signing) e chiavi private: MAI nel repo
+# Code signing certificates and private keys: NEVER in the repo
 *.pfx
 *.p12
 *.cer
 
-# Archivi e recovery di prova
+# Test archives and recovery files
 *.axc
 *.rec
 

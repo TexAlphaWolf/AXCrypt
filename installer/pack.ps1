@@ -1,28 +1,28 @@
 <#
 .SYNOPSIS
-    Comprime gli eseguibili di AXCrypt con UPX (packer).
+    Compresses the AXCrypt executables with UPX (packer).
 
 .DESCRIPTION
-    Riduce la dimensione dei binari e ne rende meno immediato il reverse
-    engineering. NON è una protezione crittografica: la sicurezza del software
-    sta nella chiave, non nella segretezza del codice.
+    Reduces the size of the binaries and makes reverse engineering less
+    immediate. It is NOT cryptographic protection: the software's security
+    lies in the key, not in keeping the code secret.
 
-    Attenzione: i file compressi con UPX sono talvolta segnalati come sospetti
-    dagli antivirus (falsi positivi). Per questo il packing va sempre
-    accompagnato dalla firma Authenticode (sign.ps1), che riduce i falsi
-    positivi e toglie l'avviso di editore sconosciuto di SmartScreen.
+    Warning: UPX-compressed files are sometimes flagged as suspicious by
+    antivirus software (false positives). That is why packing must always go
+    together with Authenticode signing (sign.ps1), which reduces false
+    positives and removes the SmartScreen unknown-publisher warning.
 
-    Ordine corretto della pipeline:  cargo build  →  pack.ps1  →  sign.ps1.
-    Si comprime PRIMA e si firma DOPO: UPX non può comprimere un file già
-    firmato senza invalidarne la firma.
+    Correct pipeline order:  cargo build  ->  pack.ps1  ->  sign.ps1.
+    Compress FIRST and sign AFTER: UPX cannot compress an already signed file
+    without invalidating its signature.
 
-    Idempotente: un file già compresso con UPX viene saltato.
+    Idempotent: a file already compressed with UPX is skipped.
 
 .PARAMETER Files
-    Percorsi degli .exe da comprimere.
+    Paths of the .exe files to compress.
 
 .PARAMETER Level
-    Livello di compressione UPX. Default: --best.
+    UPX compression level. Default: --best.
 
 .EXAMPLE
     pwsh installer\pack.ps1 -Files target\release\axcrypt.exe,target\release\axcrypt-gui.exe
@@ -36,29 +36,29 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# Normalizza $Files: con "powershell -File script -Files a,b" la lista arriva
-# come singola stringa "a,b". Qui la ri-dividiamo, così lo script funziona
-# qualunque sia il modo di invocarlo.
+# Normalize $Files: with "powershell -File script -Files a,b" the list arrives
+# as a single string "a,b". Split it again here, so the script works however
+# it is invoked.
 $Files = $Files | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' }
 
 $upx = Get-Command upx -ErrorAction SilentlyContinue
 if (-not $upx) {
-    throw "upx non trovato nel PATH. Installa con:  choco install upx -y   (oppure scaricalo da https://upx.github.io)."
+    throw "upx not found in PATH. Install it with:  choco install upx -y   (or download it from https://upx.github.io)."
 }
 
 foreach ($f in $Files) {
-    if (-not (Test-Path -LiteralPath $f)) { throw "File non trovato: $f" }
+    if (-not (Test-Path -LiteralPath $f)) { throw "File not found: $f" }
 
-    # UPX scrive messaggi normali su stderr; con ErrorActionPreference = Stop
-    # Windows PowerShell 5.1 li scambia per errori e si ferma. Isoliamo le
-    # chiamate native e decidiamo solo dal codice di uscita ($LASTEXITCODE).
+    # UPX writes normal messages to stderr; with ErrorActionPreference = Stop
+    # Windows PowerShell 5.1 mistakes them for errors and stops. Isolate the
+    # native calls and decide only from the exit code ($LASTEXITCODE).
     $eap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        # Salta i file già impacchettati (upx -t riesce solo sui file UPX).
+        # Skip files that are already packed (upx -t succeeds only on UPX files).
         & $upx.Source -t $f *> $null
         if ($LASTEXITCODE -eq 0) {
-            Write-Host "Gia' compresso, salto: $f"
+            Write-Host "Already compressed, skipping: $f"
             continue
         }
 
@@ -69,9 +69,9 @@ foreach ($f in $Files) {
     finally {
         $ErrorActionPreference = $eap
     }
-    if ($code -ne 0) { throw "upx ha fallito su $f (codice $code)." }
+    if ($code -ne 0) { throw "upx failed on $f (exit code $code)." }
     $after = (Get-Item -LiteralPath $f).Length
 
     $pct = if ($before -gt 0) { [math]::Round(100 * $after / $before, 1) } else { 0 }
-    Write-Host ("Compresso {0}: {1:N0} -> {2:N0} byte ({3}% dell'originale)" -f $f, $before, $after, $pct)
+    Write-Host ("Compressed {0}: {1:N0} -> {2:N0} bytes ({3}% of the original)" -f $f, $before, $after, $pct)
 }

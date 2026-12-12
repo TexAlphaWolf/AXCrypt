@@ -1,31 +1,31 @@
 <#
 .SYNOPSIS
-    Firma Authenticode uno o più file (.exe) di AXCrypt.
+    Authenticode-signs one or more AXCrypt files (.exe).
 
 .DESCRIPTION
-    Sceglie automaticamente il backend in base alle variabili d'ambiente
-    presenti, in quest'ordine:
+    Picks the backend automatically from the environment variables that are
+    set, in this order:
 
-      1) PFX_BASE64 (+ PFX_PASSWORD)  → certificato .pfx passato come base64.
-         È il percorso usato dalla CI tramite i secret di GitHub, e vale sia
-         per un certificato commerciale esportabile sia per un self-signed.
+      1) PFX_BASE64 (+ PFX_PASSWORD)  -> .pfx certificate passed as base64.
+         This is the path the CI uses through GitHub secrets, and it works
+         both for an exportable commercial certificate and a self-signed one.
 
-      2) CERT_THUMBPRINT             → certificato già nello store di Windows
-         (CurrentUser\My). Comodo per provare in locale con un self-signed
-         creato da make-test-cert.ps1.
+      2) CERT_THUMBPRINT             -> certificate already in the Windows
+         store (CurrentUser\My). Handy for local tests with a self-signed
+         certificate created by make-test-cert.ps1.
 
-    Se nessuna delle due è impostata, NON firma: stampa un avviso e termina
-    con successo, così la build di release continua a produrre binari non
-    firmati. Usa -Require per farla invece fallire quando manca il certificato.
+    If neither is set, it does NOT sign: it prints a warning and exits
+    successfully, so the release build still produces unsigned binaries.
+    Use -Require to make it fail instead when the certificate is missing.
 
-    La firma usa SHA-256 e un timestamp RFC-3161, così resta valida anche
-    dopo la scadenza del certificato.
+    Signing uses SHA-256 and an RFC-3161 timestamp, so the signature stays
+    valid after the certificate expires.
 
 .PARAMETER Files
-    Percorsi dei file da firmare.
+    Paths of the files to sign.
 
 .PARAMETER Require
-    Se presente, l'assenza di un certificato è un errore (exit 1).
+    If set, a missing certificate is an error (exit 1).
 
 .EXAMPLE
     pwsh installer\sign.ps1 -Files target\release\axcrypt.exe,target\release\axcrypt-gui.exe
@@ -39,17 +39,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# Normalizza $Files: con "powershell -File script -Files a,b" la lista arriva
-# come singola stringa "a,b". Qui la ri-dividiamo, così lo script funziona
-# qualunque sia il modo di invocarlo.
+# Normalize $Files: with "powershell -File script -Files a,b" the list arrives
+# as a single string "a,b". Split it again here, so the script works however
+# it is invoked.
 $Files = $Files | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' }
 
-# URL del timestamp server (RFC-3161, SHA-256). Sovrascrivibile via env.
+# Timestamp server URL (RFC-3161, SHA-256). Can be overridden through env.
 $timestampUrl = if ($env:SIGN_TIMESTAMP_URL) { $env:SIGN_TIMESTAMP_URL }
                 else { 'http://timestamp.digicert.com' }
 
 function Find-SignTool {
-    # signtool.exe fa parte del Windows SDK. Prende la versione x64 più recente.
+    # signtool.exe ships with the Windows SDK. Picks the newest x64 version.
     $roots = @(
         (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'),
         (Join-Path $env:ProgramFiles        'Windows Kits\10\bin')
@@ -61,7 +61,7 @@ function Find-SignTool {
     }
     $tool = $tool | Sort-Object FullName -Descending | Select-Object -First 1
     if (-not $tool) {
-        throw "signtool.exe non trovato. Installa il Windows SDK (o i Build Tools con il componente 'Windows SDK')."
+        throw "signtool.exe not found. Install the Windows SDK (or the Build Tools with the 'Windows SDK' component)."
     }
     return $tool.FullName
 }
@@ -70,25 +70,25 @@ function Invoke-SignTool {
     param([string] $SignTool, [string[]] $ToolArgs)
     & $SignTool @ToolArgs
     if ($LASTEXITCODE -ne 0) {
-        throw "signtool ha restituito codice $LASTEXITCODE."
+        throw "signtool returned exit code $LASTEXITCODE."
     }
 }
 
-# --- Scelta del backend ---------------------------------------------------
+# --- Backend selection ---------------------------------------------------
 $mode = $null
 if ($env:PFX_BASE64)      { $mode = 'pfx' }
 elseif ($env:CERT_THUMBPRINT) { $mode = 'thumbprint' }
 
 if (-not $mode) {
-    $msg = "Nessun certificato configurato (PFX_BASE64 o CERT_THUMBPRINT): firma saltata."
+    $msg = "No certificate configured (PFX_BASE64 or CERT_THUMBPRINT): signing skipped."
     if ($Require) { Write-Error $msg; exit 1 }
     Write-Warning $msg
     exit 0
 }
 
-# Verifica che i file esistano prima di procedere.
+# Check that the files exist before going on.
 foreach ($f in $Files) {
-    if (-not (Test-Path -LiteralPath $f)) { throw "File da firmare non trovato: $f" }
+    if (-not (Test-Path -LiteralPath $f)) { throw "File to sign not found: $f" }
 }
 
 $signtool = Find-SignTool
@@ -100,16 +100,16 @@ try {
     $common = @('sign', '/fd', 'sha256', '/tr', $timestampUrl, '/td', 'sha256', '/v')
 
     if ($mode -eq 'pfx') {
-        # Scrive il .pfx in un file temporaneo, lo usa, poi lo cancella.
+        # Writes the .pfx to a temporary file, uses it, then deletes it.
         $pfxPath = Join-Path ([System.IO.Path]::GetTempPath()) ("axcrypt-sign-{0}.pfx" -f ([guid]::NewGuid()))
         [System.IO.File]::WriteAllBytes($pfxPath, [System.Convert]::FromBase64String($env:PFX_BASE64))
         $signArgs = $common + @('/f', $pfxPath)
         if ($env:PFX_PASSWORD) { $signArgs += @('/p', $env:PFX_PASSWORD) }
-        Write-Host "Firma con certificato .pfx ($($Files.Count) file)..."
+        Write-Host "Signing with .pfx certificate ($($Files.Count) files)..."
     }
     else {
         $signArgs = $common + @('/sha1', $env:CERT_THUMBPRINT)
-        Write-Host "Firma con certificato dallo store (thumbprint)..."
+        Write-Host "Signing with certificate from the store (thumbprint)..."
     }
 
     foreach ($f in $Files) {
@@ -117,16 +117,16 @@ try {
         Invoke-SignTool -SignTool $signtool -ToolArgs ($signArgs + @($f))
     }
 
-    # Verifica le firme. /pa = policy Authenticode di default. Con un
-    # certificato self-signed la verifica fallisce di proposito (la radice non
-    # e' fidata): in quel caso avvisa soltanto, la firma c'e' comunque.
+    # Verify the signatures. /pa = default Authenticode policy. With a
+    # self-signed certificate verification fails by design (the root is not
+    # trusted): in that case only warn, the signature is there anyway.
     foreach ($f in $Files) {
         & $signtool verify /pa /v $f
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Verifica non superata per $f (atteso con un certificato self-signed)."
+            Write-Warning "Verification failed for $f (expected with a self-signed certificate)."
         }
     }
-    Write-Host "Firma completata."
+    Write-Host "Signing completed."
 }
 finally {
     if ($pfxPath -and (Test-Path -LiteralPath $pfxPath)) {
