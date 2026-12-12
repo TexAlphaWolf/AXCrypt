@@ -1,13 +1,13 @@
 # Contributing
 
-AXCrypt is a **proprietary project** (see [`LICENSE`](LICENSE)). The code is
-published for reference and evaluation.
+AXCrypt is released under the [MIT License](LICENSE).
 
 ## Code contributions
 
-External contributions (pull requests, forks, patches) are not accepted
-without prior written agreement with the project owner. Pull requests that
-were not agreed upon will be closed.
+Pull requests are welcome. For larger changes, open an issue first to discuss
+the approach. Every change is reviewed by the project owner before merging.
+By submitting a contribution you agree that it is licensed under the MIT
+License.
 
 ## Reports
 
@@ -19,7 +19,7 @@ Reports are welcome through **Issues**:
 - **Security vulnerabilities**: do NOT open a public issue — follow
   [`SECURITY.md`](SECURITY.md).
 
-## Build and test (for authorized contributors)
+## Build and test
 
 ```bash
 cargo build --release          # core + CLI + GUI

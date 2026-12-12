@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/TexAlphaWolf/AXCrypt?color=ff8a18)](https://github.com/TexAlphaWolf/AXCrypt/releases)
 ![Rust](https://img.shields.io/badge/rust-stable%20MSVC-orange?logo=rust)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey?logo=windows)
-![License](https://img.shields.io/badge/license-proprietary-red)
+![License](https://img.shields.io/badge/license-MIT-blue)
 ![Tests](https://img.shields.io/badge/tests-37%20passed-brightgreen)
 
 Personal archiver with **compression** (block deduplication + zstd) and
@@ -204,7 +204,5 @@ git push origin v1.2.0
 
 ## License
 
-**Proprietary software. Copyright (c) 2026 Tessitore Luca ("TexAlphaWolf").
-All rights reserved.** See the [`LICENSE`](LICENSE) file. The code is published
-for reference and evaluation only: no right to use, copy, modify or distribute
-it is granted without the written consent of the owner.
+Released under the [MIT License](LICENSE).
+Copyright (c) 2026 Tessitore Luca ("TexAlphaWolf").

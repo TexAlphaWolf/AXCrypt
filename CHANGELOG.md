@@ -28,11 +28,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Windows installer is now in English by default, with Italian available,
   and the installer scripts, Git hook, workflow step names and repository
   config files are commented in English.
+- **License changed to MIT** (previously a proprietary all-rights-reserved
+  license); `Cargo.toml`, the README and `CONTRIBUTING.md` were updated, and
+  pull requests are now welcome.
 - The archive format is unchanged; all compatibility tests still pass.
 - `SECURITY.md`: 1.2.x is now the supported line, 1.1.x gets critical fixes
   only.
 - Dependencies updated: `clap` 4.6.10, `zstd` 0.14.5, `anyhow` 1.0.105,
   `blake3` 1.8.9.
+
+### Removed
+- The unused `ripristino/` and `test/` folders with leftover sample files.
 
 ### CI
 - The security audit workflow runs `cargo audit` directly (cargo-audit
